@@ -285,6 +285,14 @@ omcli_lockscreen() {
       omcli_fail "unknown lockscreen command: $omcli_lockscreen_command" || return ;;
   esac
 
+  if [ "$omcli_lockscreen_command" = lock ]; then
+    omcli_sentry_run lockscreen.lock omcli_lockscreen_dispatch
+  else
+    omcli_lockscreen_dispatch
+  fi
+}
+
+omcli_lockscreen_dispatch() {
   omcli_helper="$(omcli_lockscreen_path)" || return
   omcli_helper_is_executable "$omcli_helper" || omcli_fail "lockscreen helper is not installed" || return
   case "$omcli_lockscreen_command" in

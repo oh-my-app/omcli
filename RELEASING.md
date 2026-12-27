@@ -33,3 +33,16 @@ Homebrew Cellar 保持只读；不得把构建包安装到本机 prefix 作为�
 以及重试不覆盖发布内容。配置 `SENTRY_AUTH_TOKEN` 时，Beta 还应在 Sentry 中看到
 `omcli@<版本>` 的候选提交关联和 `staging` deploy，正式提升后看到同一 release 的
 `production` deploy。自动化检查不等于锁屏、Sidecar 等真实功能已人工验证。
+
+## Sentry 发布核对
+
+`beta.yml` 在两个发布任务各自的 `product-publication` 锁内调用固定版本的
+`brew-ci/scripts/sentry_release.py`。只向此步骤注入 `SENTRY_AUTH_TOKEN`，缺少时跳过。
+`staging` 校验 Beta tag 与候选 SHA，`production` 校验正式 tag、候选 PR 的合入 SHA、
+`release-state` 和已测 tree。核对 `omcli@<版本>` 的 `ref`、`lastCommit` 和仓库名，
+不要用 workflow 启动时的 `main` 代替正式提交。重跑时按 release 和环境复用 deploy。
+
+首次采用新 workflow 时先让变更进入默认分支，再从更新后的 `main` 派发。
+派发前检查排队任务和 `release-state`，同一源码只请求一次。候选 PR 的 `test`
+状态由发行 run 回写到候选 SHA，另行核对该 run 中两项 CodeQL 和制品摘要。
+若 Sentry 步骤失败，先查 GitHub 已发布内容，再重试原 run，勿重复分配版本。

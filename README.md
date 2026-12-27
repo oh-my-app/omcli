@@ -15,6 +15,7 @@ omcli sidecar connect
 omcli sidecar disconnect
 omcli iphone ssh
 omcli codex recover
+omcli sentry status
 omcli update --check
 omcli update
 omcli update --beta
@@ -179,33 +180,41 @@ writer 进程。路由测试会替换外部执行边界。锁屏辅助程序只�
 
 ## 可选错误上报
 
-omcli 不配置任何远程上报。需要接入 Sentry 时，在进程环境中安全注入
-`SENTRY_DSN`；不要把 DSN 写入仓库、shell 配置示例或日志。可选的
-`SENTRY_ENVIRONMENT` 默认是 `production`，`SENTRY_RELEASE` 默认是
-`omcli@<版本>`，`OMCLI_SENTRY_SAMPLE_RATE` 默认是 `1.0`（仅对错误事件采样）。
+默认关闭。`omcli sentry status` 只在本地检查配置，不联网，也不显示 DSN、主机或文件路径。
+没有配置时显示 `no_dsn`。用密钥管理器向单次进程注入 `SENTRY_DSN` 即可启用，这个变量优先于文件。
 
-CLI 失败路径会发送脱敏后的错误事件：用户输入/帮助类错误以及 `lockscreen status`
-等预期的非零结果默认过滤，家目录、路径和值中的 token、password、secret、
-authorization、api-key、dsn 会替换为 `[REDACTED]`。事件包含 `exception`、时间戳、
-environment、release 和稳定 fingerprint；Envelope 只在请求 URL 中使用 DSN 的公开 key，
-不会把完整 DSN 写入事件。设置 `OMCLI_SENTRY_CAPTURE_USER_ERRORS=1` 只应在临时诊断时使用，
-`OMCLI_SENTRY_DISABLED=1` 可强制关闭上报。网络发送是 best-effort，失败不会改变
-原命令的退出码；omcli 不采集事务、命令参数列表、环境变量值或文件内容。
+日常使用可以让密钥管理器把 omcli 项目的单行 HTTPS 公共 DSN 写到仓库外的私有目录，
+文件须归当前用户所有，权限为 `600` 或 `400`，且不能是符号链接。只把下面第一行的
+文件路径放进 shell 启动文件，避免在命令历史、日志或仓库里留下 DSN。
 
-Shell CLI 没有 source map；源码关联通过事件中的 `release=omcli@<版本>` 完成，发布流程
-使用同一版本号制作不可变制品。没有 `SENTRY_DSN` 时完全关闭网络上报。Ubuntu CI 负责
-POSIX shell 构建、语法检查和测试，现有 macOS runner 负责 Apple Silicon 原生 helper 的
-完整构建。Beta 会在同一候选制品发布后把 `omcli@<版本>` 关联到候选提交并记录
-`staging` deploy，正式提升同一制品后记录 `production` deploy。CI 使用仓库 Secret
-`SENTRY_AUTH_TOKEN`，缺少该 Secret 时 Sentry 发布步骤安全跳过，不影响没有 Sentry
-凭据的构建。
+```sh
+export OMCLI_SENTRY_DSN_FILE="$HOME/.config/omcli/sentry.dsn"
+omcli sentry status
+export OMCLI_SENTRY_DISABLED=1
+omcli sentry status
+unset OMCLI_SENTRY_DISABLED
+```
 
-需要验证真实事件链路时，在安全注入 DSN 的 shell 中运行
-`SENTRY_DSN=<omcli 项目 DSN> ./scripts/sentry-smoke.sh`。它只发送一条合成错误事件，
-固定使用 `sentry-smoke` environment，不执行锁屏、Sidecar、磁盘扫描或设备连接。
-命令输出 `event_id` 后，在 Sentry 的 `omcli` 项目中按该 ID 搜索，并确认 environment
-为 `sentry-smoke`、release 为当前 `omcli@<版本>`。生产告警只匹配 `production`，
-不会被这条 smoke 事件触发。
+`disabled` 表示强制停用，`unsafe_or_unreadable_file` 表示需检查文件归属、权限和绝对路径。
+`ready` 表示本地配置有效。长期停用时移除启动文件里的路径设置及 DSN 注入，并在当前终端
+执行 `unset OMCLI_SENTRY_DSN_FILE SENTRY_DSN`。升级不会写入这些配置。
+
+只在锁屏、ncdu 扫描、随航连接或断开、Codex 恢复、稳定版或 Beta 安装失败时尝试上报。
+成功、帮助、参数校验、查询、设备选择、用户中断和 iPhone SSH 不上报。事件只使用固定
+操作名、退出码、耗时（整秒）、版本、环境和事件元数据。原始报错、参数、设备名、路径、
+请求内容和环境变量列表都不发送。旧的 `OMCLI_SENTRY_CAPTURE_USER_ERRORS` 不再放开采集。
+
+`SENTRY_ENVIRONMENT` 默认 `production`，也支持 `staging`、`development`、`test` 和
+`sentry-smoke`。`SENTRY_RELEASE` 默认 `omcli@<当前版本>`，覆盖值须沿用同一版本格式。
+`OMCLI_SENTRY_SAMPLE_RATE` 为 0 到 1 的小数，默认 `1.0`，设为 0 时显示 `sampled_out`。
+`OMCLI_SENTRY_TIMEOUT_SECONDS` 接受 1 到 5 的整数，默认 2 秒。配置无效或发送失败时，
+原命令输出和退出码保持不变。
+
+需要验证投递时，显式运行 `omcli sentry test`。它绕过日常采样，仍遵守停用开关，
+仅发送一条 `sentry_test=true` 的合成错误，环境固定为 `sentry-smoke`，版本取当前程序。
+返回的 `event_id` 可用于在 Sentry 中核对是否入库。生产告警应限定 `production` 并排除
+`sentry_test=true`，全环境通知需另外配置。开发者可运行 `scripts/sentry-smoke.sh`
+重建并测试仓库里的 CLI。两种测试都不会执行设备操作。
 
 ## 许可证
 

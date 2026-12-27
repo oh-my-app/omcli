@@ -120,10 +120,10 @@ omcli_ncdu_dump() (
   omcli_threads="$(omcli_ncdu_threads)"
 
   if [ "$omcli_target" = / ]; then
-    omcli_run ncdu -0 -x -t "$omcli_threads" -O "$omcli_partial" \
+    omcli_sentry_run ncdu.dump omcli_run ncdu -0 -x -t "$omcli_threads" -O "$omcli_partial" \
       --exclude System --exclude Volumes --exclude "$HOME/.Trash" -- "$omcli_target"
   else
-    omcli_run ncdu -0 -x -t "$omcli_threads" -O "$omcli_partial" -- "$omcli_target"
+    omcli_sentry_run ncdu.dump omcli_run ncdu -0 -x -t "$omcli_threads" -O "$omcli_partial" -- "$omcli_target"
   fi || {
       omcli_status=$?
       return "$omcli_status"
