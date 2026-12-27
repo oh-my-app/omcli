@@ -2,7 +2,7 @@
 set -eu
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/omcli-sentry-test.XXXXXX")"
 stage=transport
-trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "Sentry test failed in %s (line %s)\n" "$stage" "${LINENO:-unknown}" >&2; fi; rm -rf "$fixture"' EXIT
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "Sentry test failed in %s\n" "$stage" >&2; fi; rm -rf "$fixture"' EXIT
 capture="$fixture/events"
 (
   omcli_sentry_curl() {
@@ -40,7 +40,7 @@ omcli_has_ncdu() { return 0; }
 omcli_ncdu_threads() { printf '1\n'; }
 omcli_thread_writer_lock_pids() { printf 'invalid-pid\n'; }
 export XDG_STATE_HOME="$fixture/state"
-expect_exit() {
+expect_exit() (
   expected_exit=$1
   shift
   result=0
@@ -49,7 +49,11 @@ expect_exit() {
     printf 'Unexpected %s exit code, expected %s, got %s\n' "$1" "$expected_exit" "$result" >&2
     return 1
   fi
-}
+  if [ "$stage" != delivery ] && [ -e "$capture" ]; then
+    printf 'Unexpected event during %s (%s)\n' "$stage" "$1" >&2
+    return 1
+  fi
+)
 
 stage=unconfigured
 expect_exit 1 lockscreen
@@ -64,50 +68,59 @@ chmod 644 "$OMCLI_SENTRY_DSN_FILE"
 expect_exit 2 sentry test
 chmod 600 "$OMCLI_SENTRY_DSN_FILE"
 ln -s "$OMCLI_SENTRY_DSN_FILE" "$fixture/link"
-OMCLI_SENTRY_DSN_FILE="$fixture/link" omcli_main sentry status | grep -F 'unsafe_or_unreadable_file' >/dev/null
+( OMCLI_SENTRY_DSN_FILE="$fixture/link"; omcli_main sentry status ) | grep -F 'unsafe_or_unreadable_file' >/dev/null
 omcli_sentry_init || { printf 'Private file rejected (%s)\n' "$omcli_reason" >&2; exit 1; }
 [ "$omcli_endpoint" = https://example.invalid/prefix/api/42/envelope/ ]
 omcli_main sentry status > "$fixture/status"
 grep -F 'status=ready source=file' "$fixture/status" >/dev/null
 grep -F "environment=production release=omcli@$expected_version" "$fixture/status" >/dev/null
 if grep -E 'private|example.invalid|fixture_key' "$fixture/status" >/dev/null; then exit 1; fi
-stage=filtering
+stage=invalid-dsn
 for invalid in 'http://key@example.invalid/1' 'https://key:@example.invalid/1' \
   'https://key@example.invalid/1?param' 'https://key@example.invalid/abc' 'https://key@/4'; do
-  SENTRY_DSN="$invalid" expect_exit 2 sentry test
+  ( SENTRY_DSN="$invalid"; expect_exit 2 sentry test )
 done
-OMCLI_SENTRY_DISABLED=1 expect_exit 2 sentry test
-OMCLI_SENTRY_DISABLED=1 expect_exit 1 lockscreen
-OMCLI_SENTRY_TIMEOUT_SECONDS=0 expect_exit 2 sentry test
-OMCLI_SENTRY_SAMPLE_RATE=0 expect_exit 1 lockscreen
-OMCLI_SENTRY_SAMPLE_RATE=0 omcli_main sentry status | grep -F 'status=sampled_out' >/dev/null
-OMCLI_SENTRY_SAMPLE_RATE=1.1 expect_exit 1 lockscreen
-SENTRY_ENVIRONMENT=private-input expect_exit 1 lockscreen
-SENTRY_RELEASE='private-input' expect_exit 1 lockscreen
+stage=disabled
+( OMCLI_SENTRY_DISABLED=1; expect_exit 2 sentry test; expect_exit 1 lockscreen )
+stage=invalid-timeout
+( OMCLI_SENTRY_TIMEOUT_SECONDS=0; expect_exit 2 sentry test )
+stage=zero-rate
+(
+  OMCLI_SENTRY_SAMPLE_RATE=0
+  expect_exit 1 lockscreen
+  omcli_main sentry status | grep -F 'status=sampled_out' >/dev/null
+)
+stage=invalid-rate
+( OMCLI_SENTRY_SAMPLE_RATE=1.1; expect_exit 1 lockscreen )
+stage=invalid-environment
+( SENTRY_ENVIRONMENT=private-input; expect_exit 1 lockscreen )
+stage=invalid-release
+( SENTRY_RELEASE=private-input; expect_exit 1 lockscreen )
+stage=expected-errors
 expect_exit 1 unknown-private-input
 expect_exit 1 lockscreen status
 expect_exit 2 lockscreen --method invalid
 expect_exit 1 ncdu dump "$fixture/missing"
 expect_exit 1 update --check
 expect_exit 0 sidecar help
-mock_result=0 expect_exit 0 sidecar connect
-mock_result=3 expect_exit 3 sidecar connect
-mock_result=130 expect_exit 130 sidecar disconnect
+( mock_result=0; expect_exit 0 sidecar connect )
+( mock_result=3; expect_exit 3 sidecar connect )
+( mock_result=130; expect_exit 130 sidecar disconnect )
 [ ! -e "$capture" ]
 
 stage=delivery
-mock_delivery=1 expect_exit 1 lockscreen
+( mock_delivery=1; expect_exit 1 lockscreen )
 cmp "$fixture/original" "$fixture/err"
 [ ! -s "$fixture/out" ]
-mock_delivery=1 expect_exit 1 sentry test
-SENTRY_ENVIRONMENT=production OMCLI_SENTRY_SAMPLE_RATE=0 expect_exit 0 sentry test
+( mock_delivery=1; expect_exit 1 sentry test )
+( SENTRY_ENVIRONMENT=production; OMCLI_SENTRY_SAMPLE_RATE=0; expect_exit 0 sentry test )
 grep -E "^event_id=[0-9a-f]{32} environment=sentry-smoke release=omcli@$expected_version sentry_test=true$" \
   "$fixture/out" >/dev/null
-mock_result=4 expect_exit 4 sidecar connect 'private-input'
+( mock_result=4; expect_exit 4 sidecar connect 'private-input' )
 expect_exit 23 ncdu dump "$fixture"
 expect_exit 1 codex recover
 expect_exit 1 update
-SENTRY_ENVIRONMENT=staging expect_exit 1 update --beta
+( SENTRY_ENVIRONMENT=staging; expect_exit 1 update --beta )
 
 stage=envelopes
 python3 - "$capture" "$expected_version" <<'PY'
