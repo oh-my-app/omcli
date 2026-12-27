@@ -1,7 +1,8 @@
 # Sourced in an isolated subshell after loading the generated CLI.
 set -eu
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/omcli-sentry-test.XXXXXX")"
-trap 'rm -rf "$fixture"' EXIT
+stage=transport
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "Sentry test failed in %s (line %s)\n" "$stage" "${LINENO:-unknown}" >&2; fi; rm -rf "$fixture"' EXIT
 capture="$fixture/events"
 (
   omcli_sentry_curl() {
@@ -44,14 +45,19 @@ expect_exit() {
   shift
   result=0
   omcli_main "$@" >"$fixture/out" 2>"$fixture/err" || result=$?
-  [ "$result" = "$expected_exit" ]
+  if [ "$result" != "$expected_exit" ]; then
+    printf 'Unexpected %s exit code, expected %s, got %s\n' "$1" "$expected_exit" "$result" >&2
+    return 1
+  fi
 }
 
+stage=unconfigured
 expect_exit 1 lockscreen
 cp "$fixture/err" "$fixture/original"
 expect_exit 2 sentry test
 omcli_main sentry status | grep -F 'status=no_dsn' >/dev/null
 [ ! -e "$capture" ]
+stage=private-file
 OMCLI_SENTRY_DSN_FILE="$fixture/private file"
 printf '%s\n' 'https://fixture_key@example.invalid/prefix/42' > "$OMCLI_SENTRY_DSN_FILE"
 chmod 644 "$OMCLI_SENTRY_DSN_FILE"
@@ -59,12 +65,13 @@ expect_exit 2 sentry test
 chmod 600 "$OMCLI_SENTRY_DSN_FILE"
 ln -s "$OMCLI_SENTRY_DSN_FILE" "$fixture/link"
 OMCLI_SENTRY_DSN_FILE="$fixture/link" omcli_main sentry status | grep -F 'unsafe_or_unreadable_file' >/dev/null
-omcli_sentry_init
+omcli_sentry_init || { printf 'Private file rejected (%s)\n' "$omcli_reason" >&2; exit 1; }
 [ "$omcli_endpoint" = https://example.invalid/prefix/api/42/envelope/ ]
 omcli_main sentry status > "$fixture/status"
 grep -F 'status=ready source=file' "$fixture/status" >/dev/null
 grep -F "environment=production release=omcli@$expected_version" "$fixture/status" >/dev/null
 if grep -E 'private|example.invalid|fixture_key' "$fixture/status" >/dev/null; then exit 1; fi
+stage=filtering
 for invalid in 'http://key@example.invalid/1' 'https://key:@example.invalid/1' \
   'https://key@example.invalid/1?param' 'https://key@example.invalid/abc' 'https://key@/4'; do
   SENTRY_DSN="$invalid" expect_exit 2 sentry test
@@ -88,6 +95,7 @@ mock_result=3 expect_exit 3 sidecar connect
 mock_result=130 expect_exit 130 sidecar disconnect
 [ ! -e "$capture" ]
 
+stage=delivery
 mock_delivery=1 expect_exit 1 lockscreen
 cmp "$fixture/original" "$fixture/err"
 [ ! -s "$fixture/out" ]
@@ -101,6 +109,7 @@ expect_exit 1 codex recover
 expect_exit 1 update
 SENTRY_ENVIRONMENT=staging expect_exit 1 update --beta
 
+stage=envelopes
 python3 - "$capture" "$expected_version" <<'PY'
 import json, pathlib, re, sys
 lines = pathlib.Path(sys.argv[1]).read_bytes().splitlines()

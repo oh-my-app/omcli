@@ -83,7 +83,9 @@ omcli_sentry_emit() {
   esac
   case "$2" in ''|*[!0-9]*|0|130|143) return 1 ;; esac
   case "$3" in true|false) ;; *) return 1 ;; esac
-  omcli_event_id="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \n')"
+  # BSD od can indent the first field with a tab.
+  omcli_event_id="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d '[:space:]')"
+  case "$omcli_event_id" in *[!0-9a-f]*) return 1 ;; esac
   [ "${#omcli_event_id}" -eq 32 ] || return 1
   omcli_is_test=false
   if [ "$1" = sentry.test ] || [ "$omcli_environment" = sentry-smoke ] || [ "$omcli_environment" = test ]; then

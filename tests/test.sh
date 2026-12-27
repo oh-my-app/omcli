@@ -10,7 +10,7 @@ for source_file in src/sentry.sh src/core.sh src/commands/*.sh src/main.sh; do
   sh -n "$source_file"
 done
 sh -n bin/omcli
-if [ -f scripts/sentry-smoke.sh ]; then sh -n scripts/sentry-smoke.sh; fi
+sh -n scripts/sentry-smoke.sh
 sh -n tests/sentry.sh
 [ "$(head -n 1 bin/omcli)" = '#!/bin/sh' ]
 unset SENTRY_DSN SENTRY_AUTH_TOKEN SENTRY_ENVIRONMENT SENTRY_RELEASE \
@@ -31,6 +31,7 @@ export OMCLI_SOURCE_ONLY
 . ./bin/omcli
 
 ( . ./tests/sentry.sh )
+echo "Sentry transport, privacy and routing tests passed"
 
 [ "$(omcli_main --version)" = "omcli $expected_version" ]
 help_output="$(omcli_main)"
