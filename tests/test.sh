@@ -10,7 +10,11 @@ for source_file in src/sentry.sh src/core.sh src/commands/*.sh src/main.sh; do
   sh -n "$source_file"
 done
 sh -n bin/omcli
-sh -n scripts/sentry-smoke.sh
+if [ -f scripts/sentry-smoke.sh ]; then sh -n scripts/sentry-smoke.sh; fi
+sh -n tests/sentry.sh
+[ "$(head -n 1 bin/omcli)" = '#!/bin/sh' ]
+unset SENTRY_DSN SENTRY_AUTH_TOKEN SENTRY_ENVIRONMENT SENTRY_RELEASE \
+  OMCLI_SENTRY_DSN_FILE OMCLI_SENTRY_DISABLED OMCLI_SENTRY_SAMPLE_RATE OMCLI_SENTRY_TIMEOUT_SECONDS
 
 expected_version="$(tr -d '\n' < VERSION)"
 printf '%s\n' "$expected_version" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$'
@@ -26,86 +30,11 @@ OMCLI_SOURCE_ONLY=1
 export OMCLI_SOURCE_ONLY
 . ./bin/omcli
 
-# Sentry transport tests use a mock sender and never contact the network. The
-# DSN below is intentionally non-routable test data, not a project credential.
-sentry_test_endpoint=''
-sentry_test_payload=''
-omcli_sentry_send() {
-  sentry_test_endpoint="$1"
-  sentry_test_payload="$2"
-}
-SENTRY_DSN='https://public@example.invalid/42'
-SENTRY_ENVIRONMENT='test'
-OMCLI_SENTRY_SAMPLE_RATE='1'
-OMCLI_SENTRY_CAPTURE_USER_ERRORS='1'
-export SENTRY_DSN SENTRY_ENVIRONMENT OMCLI_SENTRY_SAMPLE_RATE OMCLI_SENTRY_CAPTURE_USER_ERRORS
-omcli_sentry_init
-omcli_sentry_capture_failure lockscreen "token=secret path=$HOME/private" 3
-printf '%s\n' "$sentry_test_endpoint" | grep -F 'https://example.invalid/api/42/envelope/' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"environment":"test"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"release":"omcli@' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"exception":{"values"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"type":"omcli.Error"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"timestamp":' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"fingerprint":["omcli"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"handled":true' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"platform":"other"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"command":"lockscreen"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"exit_code":"3"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '"contexts":{"runtime"' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F '[REDACTED]' >/dev/null
-if printf '%s\n' "$sentry_test_payload" | grep -F 'https://public@example.invalid/42' >/dev/null; then
-  echo "Sentry payload leaked the DSN" >&2
-  exit 1
-fi
-if printf '%s\n' "$sentry_test_payload" | grep -F '"dsn"' >/dev/null; then
-  echo "Sentry envelope leaked a DSN header" >&2
-  exit 1
-fi
-if printf '%s\n' "$sentry_test_payload" | grep -F 'token=secret' >/dev/null; then
-  echo "Sentry payload leaked a credential-shaped value" >&2
-  exit 1
-fi
-if printf '%s\n' "$sentry_test_payload" | grep -F "$HOME/private" >/dev/null; then
-  echo "Sentry payload leaked the home path" >&2
-  exit 1
-fi
-[ "${#OMCLI_SENTRY_LAST_EVENT_ID}" -eq 32 ]
-[ "$OMCLI_SENTRY_SEND_STATUS" = success ]
-
-OMCLI_SENTRY_LAST_EVENT_ID=''
-omcli_sentry_capture_failure iphone 'ssh --password hunter2 --path /tmp/private-file' 1
-printf '%s\n' "$sentry_test_payload" | grep -F '"message":{"formatted":"ssh --password [REDACTED] --path [REDACTED_PATH]"' >/dev/null
-first_sentry_event_id="$OMCLI_SENTRY_LAST_EVENT_ID"
-omcli_sentry_capture_failure unknown-command 'path=/private/file?token=secret' 2 false
-printf '%s\n' "$sentry_test_payload" | grep -F '"handled":false' >/dev/null
-printf '%s\n' "$sentry_test_payload" | grep -F 'path=[REDACTED]' >/dev/null
-[ "$OMCLI_SENTRY_LAST_EVENT_ID" != "$first_sentry_event_id" ]
-
-OMCLI_SENTRY_SAMPLE_RATE='0'
-sentry_test_payload=''
-omcli_sentry_capture_failure lockscreen 'sampled out' 3
-[ -z "$sentry_test_payload" ]
-
-OMCLI_SENTRY_SAMPLE_RATE='1'
-OMCLI_SENTRY_CAPTURE_USER_ERRORS='0'
-sentry_test_payload=''
-omcli_sentry_capture_failure help 'unknown command: typo' 2
-[ -z "$sentry_test_payload" ]
-sentry_test_payload=''
-omcli_sentry_capture_failure 'lockscreen status' 'unlocked' 1
-[ -z "$sentry_test_payload" ]
-unset SENTRY_DSN SENTRY_ENVIRONMENT OMCLI_SENTRY_SAMPLE_RATE OMCLI_SENTRY_CAPTURE_USER_ERRORS
-
-sentry_test_payload='unchanged'
-omcli_sentry_capture_failure lockscreen 'no DSN' 1
-[ "$sentry_test_payload" = 'unchanged' ]
-[ -z "$OMCLI_SENTRY_LAST_EVENT_ID" ]
-[ -z "$OMCLI_SENTRY_SEND_STATUS" ]
+( . ./tests/sentry.sh )
 
 [ "$(omcli_main --version)" = "omcli $expected_version" ]
 help_output="$(omcli_main)"
-for command_name in lockscreen ncdu sidecar iphone codex update; do
+for command_name in lockscreen ncdu sidecar iphone codex sentry update; do
   printf '%s\n' "$help_output" | grep -F "$command_name" >/dev/null
 done
 

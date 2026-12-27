@@ -1,182 +1,163 @@
-omcli_sentry_init() {
-  # Initialization is intentionally lazy and side-effect free: without a DSN,
-  # omcli never opens a socket or emits telemetry.
-  OMCLI_SENTRY_ENVIRONMENT="${SENTRY_ENVIRONMENT:-production}"
-  OMCLI_SENTRY_RELEASE="${SENTRY_RELEASE:-omcli@${OMCLI_VERSION:-unknown}}"
-  export OMCLI_SENTRY_ENVIRONMENT OMCLI_SENTRY_RELEASE
-}
-
-omcli_sentry_json_escape() {
-  # Error messages are treated as data. Keep the encoder dependency-free and
-  # emit one JSON string value even when a message contains newlines or tabs.
-  printf '%s' "${1:-}" | /usr/bin/awk '
-    BEGIN { ORS = "" }
-    {
-      if (NR > 1) printf "\\n"
-      gsub(/\\/, "\\\\")
-      gsub(/"/, "\\\"")
-      gsub(/\r/, "\\r")
-      gsub(/\t/, "\\t")
-      printf "%s", $0
-    }
-  '
-}
-
-omcli_sentry_redact() {
-  # Never include file paths, user input, or common credential-shaped values in
-  # an event. The DSN is only used to derive the transport URL.
-  omcli_sentry_redacted="${1:-}"
-  if [ -n "${HOME:-}" ]; then
-    omcli_sentry_redacted="$({
-      printf '%s' "$omcli_sentry_redacted"
-    } | /usr/bin/awk -v home="$HOME" '
-      BEGIN { ORS = "" }
-      {
-        line = $0
-        while ((at = index(line, home)) > 0) {
-          printf "%s[REDACTED]", substr(line, 1, at - 1)
-          line = substr(line, at + length(home))
-        }
-        printf "%s", line
-      }
-    ')"
-  fi
-  omcli_sentry_redacted="$(printf '%s' "$omcli_sentry_redacted" | /usr/bin/sed -E \
-    -e 's#https?://[^[:space:]]+#[REDACTED_URL]#Ig' \
-    -e 's#(^|[[:space:]?&])(token|password|passwd|secret|authorization|api[_-]?key|dsn|path)[[:space:]]*[:=][^[:space:]]+#\1\2=[REDACTED]#Ig' \
-    -e 's#(^|[[:space:]])(--?(token|password|passwd|secret|authorization|api[_-]?key|dsn))[[:space:]]+[^[:space:]]+#\1\2 [REDACTED]#Ig' \
-    -e 's#(^|[[:space:](=?&])/([^[:space:]])+#\1[REDACTED_PATH]#g')"
-  printf '%s' "$omcli_sentry_redacted"
-}
-
-omcli_sentry_sampled() {
-  omcli_sentry_rate="${OMCLI_SENTRY_SAMPLE_RATE:-1.0}"
-  /usr/bin/awk -v rate="$omcli_sentry_rate" 'BEGIN {
-    if (rate !~ /^[0-9]+(\.[0-9]+)?$/ || rate < 0 || rate > 1) exit 1
-    if (rate >= 1) exit 0
-    if (rate <= 0) exit 1
-    srand()
-    exit (rand() < rate ? 0 : 1)
-  }'
-}
-
-omcli_sentry_expected_user_error() {
-  case "${1:-}" in
-    help*|unknown\ *|*"does not accept arguments"|*"accepts at most"*|\
-    *"expects "*|*"unknown option"*|*"unknown command"*|*"invalid "*|\
-    *"must be a positive integer"|*"scan target is not a directory"*|\
-    *"scan target is not readable"*|*"not a snapshot file or directory"*|\
-    *"snapshot is not a file"*|*"no managed ncdu snapshots found")
-      return 0
-      ;;
-  esac
-  return 1
-}
-
-omcli_sentry_should_capture() {
-  [ "${OMCLI_SENTRY_DISABLED:-0}" != 1 ] || return 1
-  [ -n "${SENTRY_DSN:-}" ] || return 1
-  omcli_sentry_sampled || return 1
-
-  # Argument/usage failures are expected user feedback, not actionable
-  # production errors. Set OMCLI_SENTRY_CAPTURE_USER_ERRORS=1 to intentionally
-  # include one when diagnosing a CLI invocation.
-  if [ "${OMCLI_SENTRY_CAPTURE_USER_ERRORS:-0}" != 1 ] &&
-     omcli_sentry_expected_user_error "${2:-}"; then
-    return 1
-  fi
-
-  # Some commands use a non-zero status for a normal, read-only result. Keep
-  # those expected outcomes out of the error stream unless explicitly forced.
-  case "${1:-}" in
-    lockscreen\ status|lockscreen\ help|ncdu\ help|sidecar\ help|iphone\ help|codex\ help|update\ help)
-      return 1
-      ;;
-  esac
-  return 0
-}
-
-omcli_sentry_dsn_endpoint() {
-  omcli_sentry_dsn="${SENTRY_DSN:-}"
-  case "$omcli_sentry_dsn" in
-    http://*|https://*) ;;
+# Only read an explicitly selected private file. Never source shell code.
+omcli_sentry_file() {
+  case "$1" in /*) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
+  omcli_file_info="$(/usr/bin/stat -c '%u:%a:%s' "$1" 2>/dev/null ||
+    /usr/bin/stat -f '%u:%Lp:%z' "$1")" || return 1
+  case "${omcli_file_info%:*}" in
+    "$(/usr/bin/id -u)":600|"$(/usr/bin/id -u)":400) ;;
     *) return 1 ;;
   esac
-  omcli_sentry_scheme="${omcli_sentry_dsn%%://*}"
-  omcli_sentry_dsn_rest="${omcli_sentry_dsn#*://}"
-  omcli_sentry_public_key="${omcli_sentry_dsn_rest%%@*}"
-  [ "$omcli_sentry_public_key" != "$omcli_sentry_dsn_rest" ] || return 1
-  omcli_sentry_host_path="${omcli_sentry_dsn_rest#*@}"
-  omcli_sentry_host="${omcli_sentry_host_path%%/*}"
-  omcli_sentry_path="${omcli_sentry_host_path#*/}"
-  case "$omcli_sentry_path" in
-    */*)
-      omcli_sentry_prefix="${omcli_sentry_path%/*}"
-      omcli_sentry_project="${omcli_sentry_path##*/}"
-      omcli_sentry_api_path="/$omcli_sentry_prefix/api/$omcli_sentry_project/envelope/"
-      ;;
-    *)
-      omcli_sentry_project="$omcli_sentry_path"
-      omcli_sentry_api_path="/api/$omcli_sentry_project/envelope/"
-      ;;
-  esac
-  [ -n "$omcli_sentry_host" ] || return 1
-  [ -n "$omcli_sentry_project" ] || return 1
-  printf '%s://%s%s?sentry_version=7&sentry_key=%s&sentry_client=omcli%%2F%s\n' \
-    "$omcli_sentry_scheme" "$omcli_sentry_host" "$omcli_sentry_api_path" \
-    "$omcli_sentry_public_key" "${OMCLI_VERSION:-unknown}"
+  [ "${omcli_file_info##*:}" -le 2048 ] || return 1
+  /bin/cat "$1"
 }
 
-omcli_sentry_event_id() {
-  if [ -x /usr/bin/uuidgen ]; then
-    /usr/bin/uuidgen | /usr/bin/awk '{ gsub(/-/, ""); print tolower($0) }'
-  elif [ -r /dev/urandom ] && [ -x /usr/bin/od ]; then
-    /usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \n' | /usr/bin/cut -c 1-32
+omcli_sentry_init() {
+  omcli_source=none
+  omcli_reason=disabled
+  omcli_environment="${SENTRY_ENVIRONMENT:-production}"
+  omcli_release="${SENTRY_RELEASE:-omcli@$OMCLI_VERSION}"
+  omcli_rate="${OMCLI_SENTRY_SAMPLE_RATE:-1.0}"
+  omcli_timeout="${OMCLI_SENTRY_TIMEOUT_SECONDS:-2}"
+  [ "${OMCLI_SENTRY_DISABLED:-0}" != 1 ] || return 1
+  if [ -n "${SENTRY_DSN:-}" ]; then
+    omcli_source=environment
+    omcli_dsn=$SENTRY_DSN
+  elif [ -n "${OMCLI_SENTRY_DSN_FILE:-}" ]; then
+    omcli_source='file'
+    omcli_reason=unsafe_or_unreadable_file
+    omcli_dsn="$(omcli_sentry_file "$OMCLI_SENTRY_DSN_FILE" 2>/dev/null)" || return 1
   else
-    printf '%s-%s-%s' "$(/bin/date +%s)" "$$" "${RANDOM:-0}" |
-      /usr/bin/shasum | /usr/bin/awk '{print substr($1, 1, 32)}'
+    omcli_reason=no_dsn
+    return 1
   fi
+  omcli_reason=invalid_dsn
+  case "$omcli_dsn" in https://*@*/*) ;; *) return 1 ;; esac
+  omcli_key="${omcli_dsn%%@*}"
+  omcli_key="${omcli_key#https://}"
+  omcli_host_path="${omcli_dsn#*@}"
+  omcli_host="${omcli_host_path%%/*}"
+  omcli_project="${omcli_host_path##*/}"
+  case "$omcli_key" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+  case "$omcli_project" in ''|*[!0-9]*) return 1 ;; esac
+  case "$omcli_host_path" in *[!a-zA-Z0-9.:/_-]*|*..*|*//*) return 1 ;; esac
+  case "$omcli_host" in ''|:*|*:*:*|.*|-*|*_) return 1 ;; esac
+  case "$omcli_host" in
+    *:*) case "${omcli_host##*:}" in ''|*[!0-9]*) return 1 ;; esac ;;
+  esac
+  omcli_endpoint="https://${omcli_host_path%/*}/api/$omcli_project/envelope/"
+  omcli_reason=invalid_configuration
+  case "$omcli_environment" in production|staging|development|test|sentry-smoke) ;; *) return 1 ;; esac
+  case "$omcli_release" in omcli@*) ;; *) return 1 ;; esac
+  case "${omcli_release#omcli@}" in ''|*[!0-9.]*) return 1 ;; esac
+  omcli_version_is_valid "${omcli_release#omcli@}" || return 1
+  case "$omcli_timeout" in [1-5]) ;; *) return 1 ;; esac
+  case "$omcli_rate" in ''|*[!0-9.]*) return 1 ;; esac
+  /usr/bin/awk -v r="$omcli_rate" 'BEGIN {exit !(r ~ /^(0(\.[0-9]+)?|1(\.0+)?)$/)}' || return 1
+  omcli_reason=missing_curl
+  [ -x /usr/bin/curl ] || return 1
+  omcli_reason=ready
+  case "$omcli_rate" in *[1-9]*) ;; *) omcli_reason=sampled_out ;; esac
+}
+
+omcli_sentry_curl() {
+  /usr/bin/curl -q --config - --silent --max-time "$omcli_timeout" \
+    --output /dev/null --write-out '%{http_code}' \
+    -H 'Content-Type: application/x-sentry-envelope' --data-binary "$1" "$omcli_endpoint"
 }
 
 omcli_sentry_send() {
-  /usr/bin/curl -fsS --max-time "${OMCLI_SENTRY_TIMEOUT_SECONDS:-2}" \
-    -H 'Content-Type: application/x-sentry-envelope' \
-    --data-binary "$2" "$1" >/dev/null 2>&1 || return 1
+  # Keep the key off argv, out of the URL and out of the envelope. Ignore curlrc.
+  omcli_http_status="$(
+    printf 'header = "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=%s"\n' "$omcli_key" |
+      omcli_sentry_curl "$1"
+  )" || return 1
+  case "$omcli_http_status" in 2[0-9][0-9]) return 0 ;; *) return 1 ;; esac
 }
 
-omcli_sentry_capture_failure() {
-  OMCLI_SENTRY_LAST_EVENT_ID=''
-  OMCLI_SENTRY_SEND_STATUS=''
-  export OMCLI_SENTRY_LAST_EVENT_ID
-  export OMCLI_SENTRY_SEND_STATUS
-  omcli_sentry_message="${2:-}"
-  omcli_sentry_should_capture "${1:-unknown}" "$omcli_sentry_message" || return 0
-  omcli_sentry_endpoint="$(omcli_sentry_dsn_endpoint 2>/dev/null || true)"
-  [ -n "$omcli_sentry_endpoint" ] || return 0
-
-  omcli_sentry_event="$(omcli_sentry_event_id)"
-  [ "${#omcli_sentry_event}" -eq 32 ] || return 0
-  omcli_sentry_command="$(omcli_sentry_redact "${1:-unknown}")"
-  omcli_sentry_message="$(omcli_sentry_redact "$omcli_sentry_message")"
-  omcli_sentry_environment="$(omcli_sentry_redact "${OMCLI_SENTRY_ENVIRONMENT:-${SENTRY_ENVIRONMENT:-production}}")"
-  omcli_sentry_release="$(omcli_sentry_redact "${OMCLI_SENTRY_RELEASE:-${SENTRY_RELEASE:-omcli@${OMCLI_VERSION:-unknown}}}")"
-  omcli_sentry_fingerprint="$(omcli_sentry_redact "${1:-unknown}")|$(omcli_sentry_redact "$omcli_sentry_message")"
-  omcli_sentry_handled="${4:-true}"
-  omcli_sentry_timestamp="$(/bin/date +%s)"
-  omcli_sentry_payload="$(cat <<EOF
-{"event_id":"$omcli_sentry_event","timestamp":$omcli_sentry_timestamp,"platform":"other","level":"error","logger":"omcli","release":"$(omcli_sentry_json_escape "$omcli_sentry_release")","environment":"$(omcli_sentry_json_escape "$omcli_sentry_environment")","message":{"formatted":"$(omcli_sentry_json_escape "$omcli_sentry_message")"},"exception":{"values":[{"type":"omcli.Error","value":"$(omcli_sentry_json_escape "$omcli_sentry_message")","mechanism":{"type":"omcli","handled":$omcli_sentry_handled}}]},"fingerprint":["omcli","$(omcli_sentry_json_escape "$omcli_sentry_fingerprint")"],"tags":{"command":"$(omcli_sentry_json_escape "$omcli_sentry_command")","exit_code":"$(omcli_sentry_json_escape "${3:-1}")"},"contexts":{"runtime":{"name":"macOS shell CLI","version":"$(omcli_sentry_json_escape "${OMCLI_VERSION:-unknown}")"}}}
-EOF
-)"
-  omcli_sentry_payload_length="$(printf '%s' "$omcli_sentry_payload" | LC_ALL=C /usr/bin/wc -c | /usr/bin/tr -d ' ')"
-  omcli_sentry_envelope="$(printf '{"event_id":"%s","sent_at":"%s"}\n{"type":"event","length":%s}\n%s' \
-    "$omcli_sentry_event" \
-    "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$omcli_sentry_payload_length" "$omcli_sentry_payload")"
-  OMCLI_SENTRY_LAST_EVENT_ID="$omcli_sentry_event"
-  export OMCLI_SENTRY_LAST_EVENT_ID
-  if omcli_sentry_send "$omcli_sentry_endpoint" "$omcli_sentry_envelope"; then
-    OMCLI_SENTRY_SEND_STATUS=success
-  else
-    OMCLI_SENTRY_SEND_STATUS=failure
+omcli_sentry_emit() {
+  # Every interpolated value is from a closed vocabulary or a validated number.
+  case "$1" in
+    lockscreen.lock|ncdu.dump|sidecar.connect|sidecar.disconnect|codex.recover|update.install|update.beta|sentry.test) ;;
+    *) return 1 ;;
+  esac
+  case "$2" in ''|*[!0-9]*|0|130|143) return 1 ;; esac
+  case "$3" in true|false) ;; *) return 1 ;; esac
+  omcli_event_id="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \n')"
+  [ "${#omcli_event_id}" -eq 32 ] || return 1
+  omcli_is_test=false
+  if [ "$1" = sentry.test ] || [ "$omcli_environment" = sentry-smoke ] || [ "$omcli_environment" = test ]; then
+    omcli_is_test=true
   fi
-  export OMCLI_SENTRY_SEND_STATUS
+  if [ "$1" != sentry.test ]; then
+    # Sample independently across invocations using two random bytes of the ID.
+    /usr/bin/awk -v rate="$omcli_rate" -v id="$omcli_event_id" 'BEGIN {
+      for (i=1; i<=4; i++) n=n*16+index("0123456789abcdef",substr(id,i,1))-1
+      exit !(n < rate*65536)
+    }' || return 0
+  fi
+  omcli_now="$(/bin/date +%s)" || return 1
+  omcli_elapsed=0
+  case "${4:-}" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$omcli_now" -gt "$4" ]; then omcli_elapsed=$((omcli_now - $4)); fi ;;
+  esac
+  omcli_message="$1 failed (exit $2)"
+  [ "$1" != sentry.test ] || omcli_message="Synthetic omcli Sentry test"
+  omcli_payload="$(cat <<EOF
+{"event_id":"$omcli_event_id","timestamp":$omcli_now,"platform":"other","level":"error","logger":"omcli","release":"$omcli_release","environment":"$omcli_environment","message":{"formatted":"$omcli_message"},"exception":{"values":[{"type":"omcli.Error","value":"$omcli_message","mechanism":{"type":"omcli","handled":$3}}]},"fingerprint":["omcli","$1","$2","$omcli_is_test"],"tags":{"command":"$1","exit_code":"$2","sentry_test":"$omcli_is_test","omcli_version":"$OMCLI_VERSION"},"contexts":{"runtime":{"name":"POSIX shell","version":"$OMCLI_VERSION"},"operation":{"duration_seconds":$omcli_elapsed}}}
+EOF
+)" || return 1
+  omcli_envelope="$(printf '{"event_id":"%s","sent_at":"%s"}\n{"type":"event","length":%s}\n%s' \
+    "$omcli_event_id" "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "${#omcli_payload}" "$omcli_payload")"
+  omcli_sentry_send "$omcli_envelope"
+}
+
+omcli_sentry_command() (
+  set +x
+  export LC_ALL=C
+  [ "$#" -le 1 ] || omcli_fail "sentry accepts at most one command" || return
+  case "${1:-help}" in
+    help|-h|--help)
+      printf '%s\n' 'Usage: omcli sentry status|test' \
+        'status   Check local configuration without sending data' \
+        'test     Send one synthetic event to sentry-smoke' \
+        'Opt in with OMCLI_SENTRY_DSN_FILE or SENTRY_DSN. Disable with OMCLI_SENTRY_DISABLED=1.' ;;
+    status)
+      omcli_sentry_init 2>/dev/null || :
+      printf 'status=%s source=%s version=%s\n' "$omcli_reason" "$omcli_source" "$OMCLI_VERSION"
+      if [ "$omcli_reason" = ready ] || [ "$omcli_reason" = sampled_out ]; then
+        printf 'environment=%s release=%s error_sample_rate=%s timeout_seconds=%s\n' \
+          "$omcli_environment" "$omcli_release" "$omcli_rate" "$omcli_timeout"
+      fi ;;
+    test)
+      SENTRY_ENVIRONMENT=sentry-smoke
+      SENTRY_RELEASE="omcli@$OMCLI_VERSION"
+      omcli_sentry_init 2>/dev/null || { omcli_fail "Sentry: $omcli_reason"; return 2; }
+      omcli_sentry_emit sentry.test 1 true 2>/dev/null || omcli_fail "Sentry test delivery failed" || return
+      printf 'event_id=%s environment=sentry-smoke release=%s sentry_test=true\n' "$omcli_event_id" "$omcli_release" ;;
+    *) omcli_fail "unknown sentry command" ;;
+  esac
+)
+
+omcli_sentry_run() {
+  omcli_operation=$1
+  shift
+  if [ "${OMCLI_SENTRY_DISABLED:-0}" = 1 ] || [ -z "${SENTRY_DSN:+set}${OMCLI_SENTRY_DSN_FILE:+set}" ]; then
+    "$@"
+    return
+  fi
+  omcli_start_time="$(/bin/date +%s 2>/dev/null)" || omcli_start_time=''
+  omcli_error_handled=false
+  if "$@"; then return 0; else omcli_result=$?; fi
+  case "$omcli_operation:$omcli_result" in
+    sidecar.*:[123]|lockscreen.lock:2|*:130|*:143) return "$omcli_result" ;;
+  esac
+  (
+    set +x
+    export LC_ALL=C
+    omcli_sentry_init || exit 0
+    omcli_sentry_emit "$omcli_operation" "$omcli_result" "$omcli_error_handled" "$omcli_start_time"
+  ) >/dev/null 2>&1 || :
+  return "$omcli_result"
 }

@@ -12,6 +12,7 @@ Commands:
   sidecar [command]      Connect or disconnect an iPad with Sidecar
   iphone [command]       Connect to an iPhone SSH server over USB
   codex [command]        Recover from Codex thread-writer lock conflicts
+  sentry [status|test]   Inspect reporting locally or send one synthetic event
   update [--check]       Check for or install the latest stable release
   update --beta          Install the latest published beta candidate
   update --reset         Remove the user-level update override
@@ -31,8 +32,7 @@ EOF
 }
 
 omcli_fail() {
-  OMCLI_LAST_ERROR="$*"
-  export OMCLI_LAST_ERROR
+  omcli_error_handled=true
   printf 'omcli: %s\n' "$*" >&2
   return 1
 }

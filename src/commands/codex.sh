@@ -18,7 +18,10 @@ EOF
 
 omcli_codex_recover() {
   [ "$#" -eq 0 ] || omcli_fail "codex does not accept arguments" || return
+  omcli_sentry_run codex.recover omcli_codex_terminate_holders
+}
 
+omcli_codex_terminate_holders() {
   omcli_lock_pids="$(omcli_thread_writer_lock_pids)" || \
     omcli_fail "cannot inspect Codex thread-writer locks" || return
   [ -n "$omcli_lock_pids" ] || {

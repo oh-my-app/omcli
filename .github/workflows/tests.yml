@@ -15,7 +15,6 @@ jobs:
         run: |
           set -eu
           make build-cli
-          sh -n src/sentry.sh src/core.sh src/commands/*.sh src/main.sh bin/omcli
           OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
           git diff --check
 

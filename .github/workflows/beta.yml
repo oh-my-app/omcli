@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: ddeb36362b5336f33ca94788884d78d1847ce7c2
+          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
           path: .release-automation
           persist-credentials: false
       - name: Reserve latest candidate and isolated version PR
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: ddeb36362b5336f33ca94788884d78d1847ce7c2
+          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
           path: .release-automation
           persist-credentials: false
       - name: Reject superseded candidates before build or signing
@@ -153,18 +153,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
-      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-      SENTRY_ORG: assassinor
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.prepare.outputs.candidate }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
           repository: oh-my-infra/brew-ci
-          ref: ddeb36362b5336f33ca94788884d78d1847ce7c2
+          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
           path: .release-automation
           persist-credentials: false
       - name: Prepare isolated Beta artifact directory
@@ -181,21 +174,12 @@ jobs:
       - name: Publish installable Beta without waiting for quality jobs
         run: python3 .release-automation/scripts/fast_release.py beta
       - name: Associate staging Sentry release
-        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release="omcli@${{ needs.prepare.outputs.version }}"
-          npm install --global --no-fund --no-audit @sentry/cli@2.58.6
-          if ! sentry-cli releases info "$release" --org "$SENTRY_ORG" --project omcli >/dev/null 2>&1; then
-            sentry-cli releases new "$release" --org "$SENTRY_ORG" --project omcli
-          fi
-          sentry-cli releases set-commits "$release" \
-            --org "$SENTRY_ORG" --project omcli --auto --ignore-missing
-          sentry-cli releases finalize "$release" \
-            --org "$SENTRY_ORG" --project omcli
-          sentry-cli deploys new --org "$SENTRY_ORG" --project omcli \
-            --release "$release" --env staging --name omcli-staging
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: assassinor
+          SENTRY_PROJECT: omcli
+          SENTRY_RELEASE: omcli@${{ needs.prepare.outputs.version }}
+        run: python3 .release-automation/scripts/sentry_release.py staging
 
   promote:
     needs: [prepare, test, security, beta]
@@ -210,8 +194,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
       RELEASE_DIRECTORY: promoted
-      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-      SENTRY_ORG: assassinor
     steps:
       - name: Check out trusted default branch and pinned signing identity
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -222,24 +204,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: ddeb36362b5336f33ca94788884d78d1847ce7c2
+          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
           path: .release-automation
           persist-credentials: false
       - name: Protected merge and same-artifact automatic promotion
         run: python3 .release-automation/scripts/fast_release.py promote
       - name: Record production Sentry release
-        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release="omcli@${{ needs.prepare.outputs.version }}"
-          npm install --global --no-fund --no-audit @sentry/cli@2.58.6
-          if ! sentry-cli releases info "$release" --org "$SENTRY_ORG" --project omcli >/dev/null 2>&1; then
-            sentry-cli releases new "$release" --org "$SENTRY_ORG" --project omcli
-          fi
-          sentry-cli releases set-commits "$release" \
-            --org "$SENTRY_ORG" --project omcli --auto --ignore-missing
-          sentry-cli releases finalize "$release" \
-            --org "$SENTRY_ORG" --project omcli
-          sentry-cli deploys new --org "$SENTRY_ORG" --project omcli \
-            --release "$release" --env production --name omcli-production
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: assassinor
+          SENTRY_PROJECT: omcli
+          SENTRY_RELEASE: omcli@${{ needs.prepare.outputs.version }}
+        run: python3 .release-automation/scripts/sentry_release.py production
