@@ -91,6 +91,9 @@ func TestUnsafeArchive(t *testing.T) {
 // the real cross-built archive and its brew-ci checksum to this same updater.
 func TestPackagedUpdate(t *testing.T) {
 	a := fixture(t)
+	parent := a.home
+	a.home = filepath.Join(parent, "private", "isolated")
+	t.Setenv("HOME", a.home)
 	archive := os.Getenv("OMCLI_TEST_ARCHIVE")
 	v := "261229.10"
 	if archive == "" {
@@ -102,7 +105,8 @@ func TestPackagedUpdate(t *testing.T) {
 		}
 	}
 	a.version = "000101.1"
-	beta := "v" + v + "-beta.1"
+	firstBeta := "v" + v + "-beta.8"
+	beta := firstBeta
 	badSum, wrongVersion, failed := false, false, false
 	downloads := 0
 	a.command = func(ctx context.Context, name string, args ...string) *exec.Cmd {
@@ -168,14 +172,18 @@ func TestPackagedUpdate(t *testing.T) {
 	if a.update("--beta") != 0 || downloads != 2 {
 		t.Fatal("same beta downloaded twice")
 	}
-	beta = "v" + v + "-beta.2"
+	// The previous release must be selected by identity, not lexical order.
+	beta = "v" + v + "-beta.10"
 	failed = true
-	if a.update("--beta") == 0 || a.currentTag() != "v"+v+"-beta.1" {
+	if a.update("--beta") == 0 || a.currentTag() != firstBeta {
 		t.Fatal("download failure changed current")
 	}
 	failed = false
 	if a.update("--beta") != 0 || a.currentTag() != beta {
 		t.Fatal("beta counter")
+	}
+	if !installed(filepath.Join(a.updateRoot(), "releases", firstBeta[1:])) {
+		t.Fatal("second beta removed the first beta")
 	}
 	badSum = true
 	if a.update("install") == 0 || a.currentTag() != beta {
@@ -187,10 +195,20 @@ func TestPackagedUpdate(t *testing.T) {
 		t.Fatal("bad executable version activated")
 	}
 	wrongVersion = false
+	// Model /var -> /private/var above HOME during same-version promotion.
+	must(t, os.Symlink("private", filepath.Join(parent, "var")))
+	a.home = filepath.Join(parent, "var", "isolated")
+	t.Setenv("HOME", a.home)
 	if a.update("--check") != 0 || a.currentTag() != beta || a.update("install") != 0 || a.currentTag() != "v"+v || a.delegate() != "" {
 		t.Fatalf("same version promotion %s", a.err)
 	}
 	releases := filepath.Join(a.updateRoot(), "releases")
+	if !installed(filepath.Join(releases, beta[1:])) {
+		t.Fatal("promotion through a HOME alias removed the previous beta")
+	}
+	if _, err := os.Lstat(filepath.Join(releases, firstBeta[1:])); !os.IsNotExist(err) {
+		t.Fatal("older beta was not pruned", err)
+	}
 	before := downloads
 	if a.update("install") != 0 || downloads != before {
 		t.Fatal("same stable downloaded twice")
@@ -224,4 +242,30 @@ func TestPackagedUpdate(t *testing.T) {
 	if data, err := os.ReadFile(config); err != nil || string(data) != "fixture" {
 		t.Fatal("reset changed configuration")
 	}
+
+	t.Run("unsafe current", func(t *testing.T) {
+		if a.install(v, beta) != 0 {
+			t.Fatal(a.err)
+		}
+		outside := t.TempDir()
+		marker := filepath.Join(outside, "keep")
+		must(t, os.WriteFile(marker, []byte("untouched"), 0600))
+		link := filepath.Join(releases, v+"-beta.99")
+		must(t, os.Symlink(outside, link))
+		current := filepath.Join(a.updateRoot(), "current")
+		must(t, os.Remove(current))
+		must(t, os.Symlink("releases/"+filepath.Base(link), current))
+		if a.currentTag() != "" || a.install(v, "v"+v) != 0 || a.currentTag() != "v"+v {
+			t.Fatal("unsafe current accepted or activation failed")
+		}
+		if !installed(filepath.Join(releases, beta[1:])) {
+			t.Fatal("invalid link displaced the fallback release")
+		}
+		if dest, err := os.Readlink(link); err != nil || dest != outside {
+			t.Fatal("cleanup changed the release symlink")
+		}
+		if data, err := os.ReadFile(marker); err != nil || string(data) != "untouched" {
+			t.Fatal("cleanup followed a release symlink")
+		}
+	})
 }
