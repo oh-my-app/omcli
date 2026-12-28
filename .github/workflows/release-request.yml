@@ -1,0 +1,26 @@
+name: Release request
+on:
+  pull_request:
+    types: [labeled, synchronize, ready_for_review]
+    branches: [main]
+permissions: {}
+# A skipped job may still complete its workflow successfully. The title is
+# only a scheduling hint. The trusted coordinator checks the live PR again.
+run-name: >-
+  ${{ github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'release/auto-') &&
+      contains(github.event.pull_request.labels.*.name, 'release') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'release') &&
+      'Request candidate' || 'No release requested' }}
+jobs:
+  signal:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'release/auto-') &&
+      contains(github.event.pull_request.labels.*.name, 'release') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'release')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Release intent received'

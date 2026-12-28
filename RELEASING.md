@@ -2,9 +2,14 @@
 
 ## 自动发行（2026-10-25 用户决定）
 
-开发完成后立即从固定源码提交启动 `.github/workflows/beta.yml`，不等源码 CI 或人工体验确认。
-同仓库、非 draft 的开发 PR 添加 `release` 标签后，后续 source 更新会自动请求新候选；
-也可由仓库 writer 对本仓库分支的准确 head 派发：
+同仓库、目标为 `main` 的开发 PR 添加 `release` 标签后，在转为 ready 或后续源码更新时
+也会自动请求候选。`release-request.yml` 只传递请求，不检出代码、不读取凭据。
+默认分支的 `beta.yml` 通过 `workflow_run` 接收成功信号。受信协调脚本根据 GitHub
+事件和实时 PR 核对发起人写权限、来源仓库、分支、准确 SHA、标签和非草稿状态。
+不读取信号工作流的制品。重复请求当前源码不会再分配版本，撤销标签或更改 head
+会阻止旧候选继续发布。普通 PR 的 Tests 和 CodeQL 保持独立。
+
+也可以由仓库 writer 从 `main` 对本仓库分支的准确 head 手动派发。
 
 ```sh
 gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
@@ -22,7 +27,13 @@ gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 ## 构建与安装
 
 快速路径只执行 `make build`、确定性归档与 SHA 记录，不执行真实功能或等待测试。
-质量路径独立执行 `make build && sh tests/test.sh`；测试构建与最终发行构建用途不同，
+质量路径在准确候选 SHA 上并行运行 Ubuntu 的 `make build-cli` 与
+`OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`、macOS 的 `make -j3 build && sh tests/test.sh`，
+以及 CodeQL 的 Actions 和 C/C++ 分析。只有全部成功，独立的状态任务才将 `test`
+回写为成功并允许正式提升。仅协调脚本生成的候选版本提交使用 `[skip ci]`，避免机器人
+创建 PR 时重复请求审批。检查候选时以发行 run 和候选 SHA 的 `test` 状态为准。
+若 GitHub 仍产生待审批检查，核对保护规则和实际状态，不绕过检查。
+测试构建与最终发行构建用途不同，
 正式制品只构建一次。`omcli update --beta` 安装最新候选，`omcli update` 使用稳定版本。
 Homebrew Cellar 保持只读；不得把构建包安装到本机 prefix 作为发行验证。
 

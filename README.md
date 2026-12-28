@@ -181,23 +181,27 @@ writer 进程。路由测试会替换外部执行边界。锁屏辅助程序只�
 ## 可选错误上报
 
 默认关闭。`omcli sentry status` 只在本地检查配置，不联网，也不显示 DSN、主机或文件路径。
-没有配置时显示 `no_dsn`。用密钥管理器向单次进程注入 `SENTRY_DSN` 即可启用，这个变量优先于文件。
+没有配置时显示 `no_dsn`。omcli 不会自行创建配置或下载凭据。
 
-日常使用可以让密钥管理器把 omcli 项目的单行 HTTPS 公共 DSN 写到仓库外的私有目录，
-文件须归当前用户所有，权限为 `600` 或 `400`，且不能是符号链接。只把下面第一行的
-文件路径放进 shell 启动文件，避免在命令历史、日志或仓库里留下 DSN。
+要在个人设备上长期启用，用密钥管理器将 omcli 项目的单行 HTTPS 公共 DSN 写到
+`~/.config/omcli/sentry.dsn`。`omcli` 目录权限须为 `700`，文件权限须为 `600` 或 `400`，
+两者都须归当前用户所有。默认路径下的 `.config`、`omcli` 和文件都不能是符号链接。
+不同 shell 和非交互进程只需有相同的绝对路径 `HOME`，无需设置启动文件。不要将 DSN
+放入命令行、日志或仓库。
+
+优先级从高到低为 `OMCLI_SENTRY_DISABLED=1`、非空 `SENTRY_DSN`、非空
+`OMCLI_SENTRY_DSN_FILE`、默认文件。显式文件须使用绝对路径，遵守同样的文件权限、
+归属和非符号链接要求。选中的配置无效时停止上报。可以用以下命令检查和临时停用。
 
 ```sh
-export OMCLI_SENTRY_DSN_FILE="$HOME/.config/omcli/sentry.dsn"
 omcli sentry status
-export OMCLI_SENTRY_DISABLED=1
-omcli sentry status
-unset OMCLI_SENTRY_DISABLED
+OMCLI_SENTRY_DISABLED=1 omcli sentry status
 ```
 
 `disabled` 表示强制停用，`unsafe_or_unreadable_file` 表示需检查文件归属、权限和绝对路径。
-`ready` 表示本地配置有效。长期停用时移除启动文件里的路径设置及 DSN 注入，并在当前终端
-执行 `unset OMCLI_SENTRY_DSN_FILE SENTRY_DSN`。升级不会写入这些配置。
+`ready source=default_file` 表示发现了有效的默认文件。长期停用时将默认文件移出该路径，
+停止额外的 DSN 注入，并在当前终端执行 `unset OMCLI_SENTRY_DSN_FILE SENTRY_DSN`。
+升级不会写入这些配置。
 
 只在锁屏、ncdu 扫描、随航连接或断开、Codex 恢复、稳定版或 Beta 安装失败时尝试上报。
 成功、帮助、参数校验、查询、设备选择、用户中断和 iPhone SSH 不上报。事件只使用固定
