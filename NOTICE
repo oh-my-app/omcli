@@ -7,7 +7,11 @@ License in LICENSE. The ncdu command wrapper derived from dotfiles and the
 lockscreen helper derived from lockscreen remain available under the Apache
 License 2.0 in LICENSE-APACHE.
 
-The Sidecar helper in src/sidecar.swift is adapted from SidecarLauncher by
+The Sidecar helper in cmd/omcli-sidecar is adapted from SidecarLauncher by
 Jovany Ocasio (https://github.com/Ocasio-J/SidecarLauncher) and is distributed
 under the MIT License in LICENSE-SIDECARLAUNCHER. It uses Apple's undocumented
 SidecarCore private framework and may require updates after macOS releases.
+
+The Darwin helpers use github.com/ebitengine/purego v0.11.3,
+Copyright The Ebitengine Authors, distributed under Apache-2.0 (LICENSE-APACHE).
+The Go runtime and Go-derived portions of purego use the BSD license in LICENSE-GO.

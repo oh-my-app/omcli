@@ -1,0 +1,187 @@
+package cli
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestVersions(t *testing.T) {
+	for _, v := range []string{"261229.0", "261229.01", "261332.1", "260229.1", "2026.12.29.1", "261229.1-beta.1", "../261229.1"} {
+		if validVersion(v) {
+			t.Fatal(v)
+		}
+	}
+	if !newer("261229.10", "261229.9") || !newer("270101.11", "261231.10") || newer("261229.1", "261229.1") {
+		t.Fatal("version order")
+	}
+}
+
+func synthetic(t *testing.T, v, defect string) string {
+	t.Helper()
+	name := "omcli-" + v
+	path := filepath.Join(t.TempDir(), name+".tar.gz")
+	f, err := os.Create(path)
+	must(t, err)
+	z := gzip.NewWriter(f)
+	w := tar.NewWriter(z)
+	add := func(item string, kind byte, data string) {
+		must(t, w.WriteHeader(&tar.Header{Name: name + "/" + item, Typeflag: kind, Mode: 0755, Size: int64(len(data))}))
+		if data != "" {
+			_, err := w.Write([]byte(data))
+			must(t, err)
+		}
+	}
+	add("", tar.TypeDir, "")
+	add("bin/", tar.TypeDir, "")
+	add("VERSION", tar.TypeReg, v+"\n")
+	for _, n := range []string{"omcli", "omcli-lockscreen", "omcli-sidecar"} {
+		if n != defect {
+			add("bin/"+n, tar.TypeReg, "fixture")
+		}
+	}
+	switch defect {
+	case "symlink":
+		add("link", tar.TypeSymlink, "")
+	case "hardlink":
+		add("link", tar.TypeLink, "")
+	case "traversal":
+		add("../outside", tar.TypeReg, "bad")
+	case "duplicate":
+		add("VERSION", tar.TypeReg, v)
+	case "tag":
+		add(".release-tag", tar.TypeReg, "bad")
+	}
+	must(t, w.Close())
+	must(t, z.Close())
+	must(t, f.Close())
+	data, err := os.ReadFile(path)
+	must(t, err)
+	sum := fmt.Sprintf("%x  %s\n", sha256.Sum256(data), filepath.Base(path))
+	must(t, os.WriteFile(path+".sha256", []byte(sum), 0600))
+	return path
+}
+
+func TestUnsafeArchive(t *testing.T) {
+	for _, defect := range []string{"symlink", "hardlink", "traversal", "duplicate", "tag", "omcli", "omcli-lockscreen", "omcli-sidecar"} {
+		path := synthetic(t, "261229.1", defect)
+		if unpack(path, filepath.Join(t.TempDir(), "stage"), "261229.1") == nil {
+			t.Fatal(defect)
+		}
+	}
+}
+
+// Only network and Darwin execution are simulated. The candidate job supplies
+// the real cross-built archive and its brew-ci checksum to this same updater.
+func TestPackagedUpdate(t *testing.T) {
+	a := fixture(t)
+	archive := os.Getenv("OMCLI_TEST_ARCHIVE")
+	v := "261229.10"
+	if archive == "" {
+		archive = synthetic(t, v, "")
+	} else {
+		v = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(archive), "omcli-"), ".tar.gz")
+		if !validVersion(v) {
+			t.Fatal("not a candidate archive")
+		}
+	}
+	a.version = "000101.1"
+	beta := "v" + v + "-beta.1"
+	badSum, wrongVersion := false, false
+	a.command = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name != "/usr/bin/curl" {
+			if !strings.HasPrefix(name, a.updateRoot()+"/") || !slices.Equal(args, []string{"--version"}) {
+				t.Fatal("unexpected probe")
+			}
+			out := "omcli " + v
+			if wrongVersion {
+				out = "omcli 000101.1"
+			}
+			return exec.CommandContext(ctx, "/bin/sh", "-c", `test "$OMCLI_USE_BUNDLED" = 1 && test -z "${SENTRY_DSN-}${SENTRY_AUTH_TOKEN-}" && printf '%s\n' "$1"`, "probe", out)
+		}
+		last := args[len(args)-1]
+		switch {
+		case last == releasesURL+"/latest":
+			return mock(ctx, releasesURL+"/tag/v"+v, 0)
+		case strings.HasPrefix(last, "https://api.github.com/"):
+			return mock(ctx, `[{"tag_name":"v261229.1-beta.9","prerelease":true,"draft":true},{"tag_name":"`+beta+`","prerelease":true}]`, 0)
+		}
+		source := archive
+		if strings.HasSuffix(last, ".sha256") {
+			source += ".sha256"
+		}
+		if filepath.Base(last) != filepath.Base(source) || !strings.HasSuffix(args[len(args)-3], "/"+filepath.Base(source)) {
+			t.Fatal("download asset name")
+		}
+		data, err := os.ReadFile(source)
+		must(t, err)
+		if badSum && strings.HasSuffix(last, ".sha256") {
+			data = []byte(strings.Fields(string(data))[0] + "  wrong-name.tar.gz\n")
+		}
+		must(t, os.WriteFile(last, data, 0600))
+		return mock(ctx, "", 0)
+	}
+	t.Setenv("SENTRY_DSN", "privateFixture")
+	t.Setenv("SENTRY_AUTH_TOKEN", "mockToken")
+	if a.update("--check-beta") != 0 || a.currentTag() != "" || a.update("--beta") != 0 || a.currentTag() != beta {
+		t.Fatalf("beta %s", a.err)
+	}
+	if a.delegate() == "" {
+		t.Fatal("missing override")
+	}
+	env := delegationEnv()
+	if strings.Contains(strings.Join(env, " "), "privateFixture") || strings.Contains(strings.Join(env, " "), "mockToken") || !slices.Contains(env, "OMCLI_USE_BUNDLED=1") {
+		t.Fatal("delegation environment")
+	}
+	a.version = v
+	a.self = a.delegate()
+	if a.self == "" || a.delegate() != "" {
+		t.Fatal("recursive override")
+	}
+	a.self = filepath.Join(a.home, "bundled")
+	t.Setenv("OMCLI_USE_BUNDLED", "1")
+	if a.delegate() != "" {
+		t.Fatal("bypass")
+	}
+	t.Setenv("OMCLI_USE_BUNDLED", "")
+	beta = "v" + v + "-beta.2"
+	if a.update("--beta") != 0 || a.currentTag() != beta {
+		t.Fatal("beta counter")
+	}
+	badSum = true
+	if a.update("install") == 0 || a.currentTag() != beta {
+		t.Fatal("bad checksum filename activated")
+	}
+	badSum = false
+	wrongVersion = true
+	if a.update("install") == 0 || a.currentTag() != beta {
+		t.Fatal("bad executable version activated")
+	}
+	wrongVersion = false
+	if a.update("--check") != 0 || a.currentTag() != beta || a.update("install") != 0 || a.currentTag() != "v"+v || a.delegate() != "" {
+		t.Fatalf("same version promotion %s", a.err)
+	}
+	releases := filepath.Join(a.updateRoot(), "releases")
+	entries, err := os.ReadDir(releases)
+	must(t, err)
+	if len(entries) != 2 {
+		t.Fatal("release retention")
+	}
+	path := filepath.Join(releases, beta[1:], "bin", "omcli")
+	must(t, os.Remove(path))
+	must(t, os.Symlink(filepath.Join(releases, v, "bin", "omcli"), path))
+	if a.update("--beta") == 0 || a.currentTag() != "v"+v {
+		t.Fatal("symlink accepted")
+	}
+	if a.update("--reset") != 0 || realDir(releases) || a.currentTag() != "" {
+		t.Fatal("reset")
+	}
+}

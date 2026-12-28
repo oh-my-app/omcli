@@ -5,7 +5,7 @@
 ## 开发
 
 - 开始前检查 Git 状态，保留用户与其他会话的修改；不要 reset、clean、stash、强推或擅自切换分支。
-- 源码修改应补充隔离的自动化测试并同步用户文档。可以运行 `make build`、`sh tests/test.sh`、Shell 语法检查和其他不会改变真实系统状态的检查。
+- 源码修改应补充隔离的自动化测试并同步用户文档。`sh tests/test.sh` 在主机运行 Go 测试和隔离黑盒回归。`make build` 交叉生成三个 Darwin arm64 入口。Mac 只验证 Linux 生成的同一包，不重新编译。
 - 不在本地测试真实功能，不把开发产物安装到 Homebrew prefix。不得执行锁屏、磁盘扫描或清理、Sidecar 连接、iPhone SSH、Codex writer 恢复等有副作用的命令。
 - 自动化检查通过不等于功能已经人工验证；交付时明确列出未做的运行时验证。
 

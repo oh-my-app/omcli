@@ -1,21 +1,17 @@
-VERSION := $(shell tr -d '\n' < VERSION)
+VERSION := $(shell cat VERSION)
+BUILD = go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w -X main.version=$(VERSION)'
+export CGO_ENABLED = 0
 
-.PHONY: build build-cli build-lockscreen build-sidecar
-
-build: build-cli build-lockscreen build-sidecar
+.PHONY: build build-cli test
+build:
+	mkdir -p bin .build/darwin
+	GOOS=darwin GOARCH=arm64 $(BUILD) -o .build/darwin/ ./cmd/omcli ./cmd/omcli-lockscreen ./cmd/omcli-sidecar
+	cp .build/darwin/omcli .build/darwin/omcli-lockscreen .build/darwin/omcli-sidecar bin/
 
 build-cli:
-	mkdir -p bin
-	cat src/core.sh src/sentry.sh src/commands/lockscreen.sh src/commands/sidecar.sh \
-		src/commands/ncdu.sh src/commands/iphone.sh \
-		src/commands/codex.sh src/commands/update.sh src/main.sh | \
-		sed 's/@VERSION@/$(VERSION)/g' > bin/omcli
-	chmod +x bin/omcli
+	mkdir -p bin .build/host
+	$(BUILD) -o .build/host/omcli ./cmd/omcli
+	cp .build/host/omcli bin/
 
-build-lockscreen:
-	mkdir -p bin
-	clang -O2 -Wall -Wextra -o bin/omcli-lockscreen src/lockscreen.c -framework ApplicationServices -framework CoreFoundation -framework IOKit
-
-build-sidecar:
-	mkdir -p bin
-	swiftc -O -target arm64-apple-macosx13.0 -o bin/omcli-sidecar src/sidecar.swift
+test:
+	sh tests/test.sh
