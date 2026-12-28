@@ -367,22 +367,23 @@ func (a *app) install(v, tag string) int {
 	}
 	next := filepath.Join(tmp, "current")
 	current := filepath.Join(root, "current")
-	previous, _ := filepath.EvalSymlinks(current)
+	// Compare validated release tags so aliases above HOME cannot change identity.
+	previous := a.currentTag()
 	if os.Symlink("releases/"+tag[1:], next) != nil || os.Rename(next, current) != nil {
 		return a.fail("cannot activate release")
 	}
 	entries, _ := os.ReadDir(releases)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() > entries[j].Name() })
 	for _, d := range entries {
-		p := filepath.Join(releases, d.Name())
-		if !d.IsDir() || p == target || p == previous || !validVersion(d.Name()) && !betaRE.MatchString("v"+d.Name()) {
+		entryTag := "v" + d.Name()
+		if !d.IsDir() || entryTag == tag || entryTag == previous || !validVersion(d.Name()) && !betaRE.MatchString(entryTag) {
 			continue
 		}
 		if previous == "" {
-			previous = p
+			previous = entryTag
 			continue
 		}
-		_ = os.RemoveAll(p)
+		_ = os.RemoveAll(filepath.Join(releases, d.Name()))
 	}
 	fmt.Fprintf(a.out, "updated omcli to %s (%s)\n", v, tag)
 	return 0
