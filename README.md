@@ -16,13 +16,11 @@ omcli sidecar disconnect
 omcli iphone ssh
 omcli codex recover
 omcli sentry status
-omcli update --check
 omcli update
-omcli update --beta
 ```
 
-不带参数运行 `omcli` 显示帮助。项目仅支持运行 macOS
-的 Apple Silicon（`arm64`）设备。
+不带参数运行 `omcli` 显示帮助。运行 `omcli update --help` 查看更新选项。
+项目仅支持运行 macOS 的 Apple Silicon（`arm64`）设备。
 
 ## 安装
 
@@ -30,14 +28,24 @@ omcli update --beta
 brew install oh-my-brew/tap/omcli
 ```
 
-Homebrew 安装启动器。首次使用时，启动器下载并校验稳定版，保存在
+Homebrew 安装启动器。首次运行时，启动器联网下载并校验稳定版，保存在
 `~/.local/share/omcli/`。之后直接运行本地版本，启动时无需联网检查更新。
-首次使用请预留网络连接。需要体验候选版时显式执行 `omcli update --beta`。
 
-从旧三文件版本迁移时，旧更新器会拒绝单文件包。待单文件稳定版和新版启动器
-均已发布，先用旧版 `omcli update --reset` 清除旧的用户级覆盖，再执行
-`brew update`、`brew reinstall oh-my-brew/tap/omcli` 和 `omcli --version`。
-这次迁移保留 Sentry 配置和 ncdu 快照。
+`brew info oh-my-brew/tap/omcli` 显示启动器的独立版本。用 `omcli --version`
+查看当前运行的 omcli 版本，后续用 `omcli update` 更新 omcli。
+
+### 从旧版升级
+
+新版启动器正式发布后，已通过 Homebrew 安装旧版的用户可直接升级。
+
+```sh
+brew update
+brew upgrade oh-my-brew/tap/omcli
+omcli --version
+```
+
+Tap 使用 `version_scheme 1`，让 Homebrew 能识别这次升级。新版启动器会识别旧缓存，
+跳过旧的三文件包并下载单文件稳定版。无需手动清理，Sentry 配置和 ncdu 快照都会保留。
 
 ## 命令
 
@@ -186,7 +194,7 @@ make build
 链接指向 `releases/<完整标签去掉开头的 v>`，其中 `.release-tag` 保存带 `v` 的完整标签，
 `VERSION` 保存不含 Beta 后缀的版本，`bin/` 仅有 `omcli`。下载或校验失败时仍使用原版本。
 
-`omcli update --beta` 安装最新的 prerelease 候选，`--check-beta` 只检查。候选 tag
+`omcli update --beta` 安装最新的 prerelease 候选，`omcli update --check-beta` 只检查。候选 tag
 单独记录，同版本的不同候选仍能切换。已在目标标签时不重复下载。正式版发布后，
 普通 `omcli update` 会把同版本 Beta 切回稳定通道。
 
