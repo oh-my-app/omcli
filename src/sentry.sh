@@ -1,4 +1,23 @@
-# Only read an explicitly selected private file. Never source shell code.
+# Check for opt-in without reading credentials on the success path.
+omcli_sentry_configured() {
+  [ "${OMCLI_SENTRY_DISABLED:-0}" != 1 ] || return 1
+  [ -z "${SENTRY_DSN:+set}${OMCLI_SENTRY_DSN_FILE:+set}" ] || return 0
+  case "${HOME:-}" in
+    /*) [ -f "$HOME/.config/omcli/sentry.dsn" ] || [ -L "$HOME/.config/omcli/sentry.dsn" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# The automatically discovered directory must be private. Never source shell code.
+omcli_sentry_default_file() {
+  omcli_config_dir="$HOME/.config/omcli"
+  [ ! -L "$HOME/.config" ] && [ ! -L "$omcli_config_dir" ] && [ -d "$omcli_config_dir" ] || return 1
+  omcli_dir_info="$(/usr/bin/stat -c '%u:%a' "$omcli_config_dir" 2>/dev/null ||
+    /usr/bin/stat -f '%u:%Lp' "$omcli_config_dir")" || return 1
+  [ "$omcli_dir_info" = "$(/usr/bin/id -u):700" ] || return 1
+  omcli_sentry_file "$omcli_config_dir/sentry.dsn"
+}
+
 omcli_sentry_file() {
   case "$1" in /*) ;; *) return 1 ;; esac
   [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
@@ -27,6 +46,10 @@ omcli_sentry_init() {
     omcli_source='file'
     omcli_reason=unsafe_or_unreadable_file
     omcli_dsn="$(omcli_sentry_file "$OMCLI_SENTRY_DSN_FILE" 2>/dev/null)" || return 1
+  elif omcli_sentry_configured; then
+    omcli_source=default_file
+    omcli_reason=unsafe_or_unreadable_file
+    omcli_dsn="$(omcli_sentry_default_file 2>/dev/null)" || return 1
   else
     omcli_reason=no_dsn
     return 1
@@ -124,7 +147,8 @@ omcli_sentry_command() (
       printf '%s\n' 'Usage: omcli sentry status|test' \
         'status   Check local configuration without sending data' \
         'test     Send one synthetic event to sentry-smoke' \
-        'Opt in with OMCLI_SENTRY_DSN_FILE or SENTRY_DSN. Disable with OMCLI_SENTRY_DISABLED=1.' ;;
+        'Opt in with ~/.config/omcli/sentry.dsn, OMCLI_SENTRY_DSN_FILE or SENTRY_DSN.' \
+        'Disable with OMCLI_SENTRY_DISABLED=1.' ;;
     status)
       omcli_sentry_init 2>/dev/null || :
       printf 'status=%s source=%s version=%s\n' "$omcli_reason" "$omcli_source" "$OMCLI_VERSION"
@@ -145,7 +169,7 @@ omcli_sentry_command() (
 omcli_sentry_run() {
   omcli_operation=$1
   shift
-  if [ "${OMCLI_SENTRY_DISABLED:-0}" = 1 ] || [ -z "${SENTRY_DSN:+set}${OMCLI_SENTRY_DSN_FILE:+set}" ]; then
+  if ! omcli_sentry_configured; then
     "$@"
     return
   fi

@@ -30,6 +30,11 @@ OMCLI_SOURCE_ONLY=1
 export OMCLI_SOURCE_ONLY
 . ./bin/omcli
 
+# Never discover a developer's real credentials in routing or transport tests.
+ncdu_test_home="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/omcli-ncdu-test.XXXXXX")"
+trap 'rm -rf "$ncdu_test_home"' EXIT HUP INT TERM
+HOME="$ncdu_test_home"
+export HOME
 ( . ./tests/sentry.sh )
 echo "Sentry transport, privacy and routing tests passed"
 
@@ -116,11 +121,7 @@ omcli_has_ncdu() { return 0; }
 omcli_epoch() { printf '1234567890\n'; }
 omcli_ncdu_timestamp() { printf '20261010-143015\n'; }
 omcli_ncdu_threads() { printf '10\n'; }
-ncdu_test_home="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/omcli-ncdu-test.XXXXXX")"
-trap 'rm -rf "$ncdu_test_home"' EXIT HUP INT TERM
-HOME="$ncdu_test_home"
 XDG_STATE_HOME="$HOME/state with spaces"
-export HOME
 export XDG_STATE_HOME
 mkdir -p "$HOME/Code folder"
 

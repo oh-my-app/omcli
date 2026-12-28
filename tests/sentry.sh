@@ -4,6 +4,8 @@ fixture="$(mktemp -d "${TMPDIR:-/tmp}/omcli-sentry-test.XXXXXX")"
 stage=transport
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "Sentry test failed in %s\n" "$stage" >&2; fi; rm -rf "$fixture"' EXIT
 capture="$fixture/events"
+HOME="$fixture"
+export HOME
 (
   omcli_sentry_curl() {
     [ "$omcli_timeout" = 2 ] && [ "$#" = 1 ] || return 1
@@ -75,6 +77,42 @@ omcli_main sentry status > "$fixture/status"
 grep -F 'status=ready source=file' "$fixture/status" >/dev/null
 grep -F "environment=production release=omcli@$expected_version" "$fixture/status" >/dev/null
 if grep -E 'private|example.invalid|fixture_key' "$fixture/status" >/dev/null; then exit 1; fi
+stage=default-file
+(
+  config_dir="$HOME/.config/omcli"
+  mkdir -p "$config_dir"
+  chmod 700 "$config_dir"
+  cp "$OMCLI_SENTRY_DSN_FILE" "$config_dir/sentry.dsn"
+  chmod 400 "$config_dir/sentry.dsn"
+  unset OMCLI_SENTRY_DSN_FILE
+  env -i HOME="$fixture" PATH=/usr/bin:/bin OMCLI_USE_BUNDLED=1 ./bin/omcli sentry status > "$fixture/offline"
+  grep -F 'status=ready source=default_file' "$fixture/offline" >/dev/null
+  if grep -F -e "$fixture" -e fixture_key -e example.invalid "$fixture/offline" >/dev/null; then exit 1; fi
+  ( unset HOME; omcli_main sentry status ) | grep -F 'status=no_dsn' >/dev/null
+  ( HOME=relative; omcli_main sentry status ) | grep -F 'status=no_dsn' >/dev/null
+  ( OMCLI_SENTRY_DISABLED=1; expect_exit 2 sentry test; expect_exit 1 lockscreen )
+  ( OMCLI_SENTRY_DSN_FILE="$fixture/missing"; expect_exit 2 sentry test )
+  ( SENTRY_DSN=invalid; expect_exit 2 sentry test )
+  ( SENTRY_DSN='https://fixture_key@example.invalid/1'; OMCLI_SENTRY_DSN_FILE="$fixture/missing"
+    omcli_main sentry status ) | grep -F 'status=ready source=environment' >/dev/null
+  chmod 755 "$config_dir"
+  expect_exit 2 sentry test
+  chmod 700 "$config_dir"
+  chmod 644 "$config_dir/sentry.dsn"
+  expect_exit 2 sentry test
+  chmod 600 "$config_dir/sentry.dsn"
+  mv "$config_dir" "$fixture/original-dir"
+  ln -s "$fixture/original-dir" "$config_dir"
+  expect_exit 2 sentry test
+  unlink "$config_dir"
+  mv "$fixture/original-dir" "$config_dir"
+  stage=delivery
+  capture="$fixture/default-events"
+  expect_exit 1 lockscreen
+  ( mock_result=4; expect_exit 4 sidecar disconnect )
+  [ "$(grep -c '\"sentry_test\":\"false\"' "$capture")" = 2 ]
+  grep -F '"command":"sidecar.disconnect"' "$capture" >/dev/null
+)
 stage=invalid-dsn
 for invalid in 'http://key@example.invalid/1' 'https://key:@example.invalid/1' \
   'https://key@example.invalid/1?param' 'https://key@example.invalid/abc' 'https://key@/4'; do

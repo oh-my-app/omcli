@@ -48,7 +48,7 @@ omcli_sidecar() {
   omcli_helper_is_executable "$omcli_helper" || omcli_fail "sidecar helper is not installed" || return
   case "$omcli_sidecar_command" in
     connect|disconnect)
-      if [ "${OMCLI_SENTRY_DISABLED:-0}" != 1 ] && [ -n "${SENTRY_DSN:+set}${OMCLI_SENTRY_DSN_FILE:+set}" ]; then
+      if omcli_sentry_configured; then
         omcli_sentry_run "sidecar.$omcli_sidecar_command" omcli_run "$omcli_helper" "$omcli_sidecar_command" "$@"
         return
       fi ;;

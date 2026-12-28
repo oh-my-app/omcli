@@ -3,21 +3,25 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Exact source commit at an open development PR head
+        description: Exact source commit at a repository branch head
         required: true
         type: string
-  pull_request_target:
-    types: [labeled, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [Release request]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   prepare:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       !github.event.pull_request.draft &&
-       !startsWith(github.event.pull_request.head.ref, 'release/auto-') &&
-       contains(github.event.pull_request.labels.*.name, 'release'))
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.display_title == 'Request candidate' &&
+        github.event.workflow_run.path == '.github/workflows/release-request.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        !startsWith(github.event.workflow_run.head_branch, 'release/auto-')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
+          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
           path: .release-automation
           persist-credentials: false
       - name: Reserve latest candidate and isolated version PR
@@ -41,40 +45,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: omcli
+          CANDIDATE_SKIP_PR_CI: '1'
         run: python3 .release-automation/scripts/fast_release.py prepare
 
-  test:
+  posix-shell:
     needs: prepare
-    name: test
+    if: needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          persist-credentials: false
+      - run: |
+          make build-cli
+          OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
+          git diff --check
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.candidate != ''
     runs-on: macos-26
-    permissions:
-      contents: read
-      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.prepare.outputs.candidate }}
           persist-credentials: false
       - name: Candidate tests in parallel with packaging
-        id: tests
         run: |
           make -j3 build
           sh tests/test.sh
+
+  test:
+    needs: [prepare, posix-shell, macos, security]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
       - name: Report exact candidate result for branch protection
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          OUTCOME: ${{ steps.tests.outcome }}
+          PASSED: ${{ needs.posix-shell.result == 'success' && needs.macos.result == 'success' && needs.security.result == 'success' }}
         run: |
           state=failure
-          if [[ "$OUTCOME" == success ]]; then state=success; fi
+          if [[ "$PASSED" == true ]]; then state=success; fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$CANDIDATE" \
             -f "state=$state" -f "context=test" \
             -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          [[ "$state" == success ]]
 
   security:
     needs: prepare
+    if: needs.prepare.outputs.candidate != ''
     permissions:
       contents: read
       actions: read
@@ -85,10 +109,10 @@ jobs:
 
   package:
     needs: prepare
+    if: needs.prepare.outputs.candidate != ''
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      GH_TOKEN: ${{ github.token }}
       RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
       VERSION: ${{ needs.prepare.outputs.version }}
       CANDIDATE_COMMIT: ${{ needs.prepare.outputs.candidate }}
@@ -100,13 +124,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
+          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
           path: .release-automation
           persist-credentials: false
       - name: Reject superseded candidates before build or signing
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 .release-automation/scripts/fast_release.py check
       - name: Reuse immutable Beta after a retry
         id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(python3 -c 'import json,os;print(json.loads(os.environ["RELEASE_JSON"])["beta_tag"])')
@@ -157,7 +185,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
+          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
           path: .release-automation
           persist-credentials: false
       - name: Prepare isolated Beta artifact directory
@@ -204,7 +232,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 541ff44ac19723c760290687108c2b5f3f5a0b6e
+          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
           path: .release-automation
           persist-credentials: false
       - name: Protected merge and same-artifact automatic promotion
