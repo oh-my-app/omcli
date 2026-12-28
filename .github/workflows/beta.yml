@@ -62,22 +62,8 @@ jobs:
           OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
           git diff --check
 
-  macos:
-    needs: prepare
-    if: needs.prepare.outputs.candidate != ''
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.prepare.outputs.candidate }}
-          persist-credentials: false
-      - name: Candidate tests in parallel with packaging
-        run: |
-          make -j3 build
-          sh tests/test.sh
-
   test:
-    needs: [prepare, posix-shell, macos, security]
+    needs: [prepare, posix-shell, package, security]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
     runs-on: ubuntu-latest
     permissions:
@@ -87,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          PASSED: ${{ needs.posix-shell.result == 'success' && needs.macos.result == 'success' && needs.security.result == 'success' }}
+          PASSED: ${{ needs.posix-shell.result == 'success' && needs.package.result == 'success' && needs.security.result == 'success' }}
         run: |
           state=failure
           if [[ "$PASSED" == true ]]; then state=success; fi
@@ -112,6 +98,8 @@ jobs:
     if: needs.prepare.outputs.candidate != ''
     runs-on: macos-26
     timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     env:
       RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -138,12 +126,15 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(python3 -c 'import json,os;print(json.loads(os.environ["RELEASE_JSON"])["beta_tag"])')
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --silent 2>"$RUNNER_TEMP/release-error"; then
             mkdir -p dist
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist
             echo "reused=true" >> "$GITHUB_OUTPUT"
+          elif ! grep -Fq '(HTTP 404)' "$RUNNER_TEMP/release-error"; then
+            echo "Unable to verify existing Beta" >&2
+            exit 1
           fi
-      - name: Build once and package reproducibly without running tests
+      - name: Build once and check reproducible packaging
         if: steps.existing.outputs.reused != 'true'
         run: |
           set -euo pipefail
@@ -157,16 +148,43 @@ jobs:
       - name: Record immutable artifact identity
         if: steps.existing.outputs.reused != 'true'
         run: python3 .release-automation/scripts/fast_release.py manifest
+      - name: Verify the packaged executables on macOS
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json, os, sys, tarfile
+          from pathlib import Path
+          sys.path.insert(0, '.release-automation/scripts')
+          from fast_release import verify_payload
+          meta = json.loads(os.environ['RELEASE_JSON'])
+          payload = verify_payload(meta, Path('dist'))
+          with tarfile.open(Path('dist') / payload['asset']) as archive:
+              for name in ('omcli', 'omcli-lockscreen', 'omcli-sidecar'):
+                  member = archive.getmember(f"omcli-{meta['version']}/bin/{name}")
+                  if not member.isfile() or not member.mode & 0o100:
+                      raise ValueError(f'Invalid executable: {name}')
+                  target = Path('bin') / name
+                  target.parent.mkdir(exist_ok=True)
+                  if target.parent.is_symlink() or target.is_symlink():
+                      raise ValueError(f'Unsafe destination: {name}')
+                  data = archive.extractfile(member).read()
+                  if target.exists():
+                      if target.read_bytes() != data:
+                          raise ValueError(f'Packaged executable mismatch: {name}')
+                  else:
+                      target.write_bytes(data)
+                      target.chmod(0o755)
+          PY
+          OMCLI_PLATFORM_ONLY=1 sh tests/test.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
         with:
-          name: candidate-${{ github.run_id }}
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
             dist/*.tar.gz
-            dist/*.zip
             dist/*.sha256
             dist/release-manifest.json
-            dist/appcast*.xml
           if-no-files-found: error
 
   beta:
@@ -192,12 +210,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
           artifact_directory="$RUNNER_TEMP/omcli-beta-artifact"
           mkdir -p "$artifact_directory"
           echo "RELEASE_DIRECTORY=$artifact_directory" >> "$GITHUB_ENV"
+        env:
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: candidate-${{ github.run_id }}
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
           path: ${{ runner.temp }}/omcli-beta-artifact
       - name: Publish installable Beta without waiting for quality jobs
         run: python3 .release-automation/scripts/fast_release.py beta

@@ -151,8 +151,11 @@ sh tests/test.sh
 
 测试不会真实锁屏、扫描磁盘、打开 ncdu 界面、连接随航设备、连接 iPhone 或终止
 writer 进程。路由测试会替换外部执行边界。锁屏辅助程序只会被编译、检查是否为 Mach-O、
-确认没有链接私有框架，并执行只读的 `status` 子命令；随航辅助程序只会被编译并
+确认没有链接私有框架，并执行只读的 `status` 和 `capabilities` 子命令；随航辅助程序只会被编译并
 检查是否为 Mach-O。两者都不会被请求执行真正的动作。
+
+在 Linux 上用 `make build-cli` 和 `OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`
+检查命令路由、参数、模拟外部命令和 Sentry。macOS 上不设测试模式时会运行全套检查。
 
 ## 发布
 
