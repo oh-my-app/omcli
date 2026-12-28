@@ -15,7 +15,8 @@
 gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 ```
 
-- 受信任默认分支 workflow 调用固定 SHA 的 brew-ci 协调脚本，创建独立 `release/auto-<run-id>` 分支与候选 PR，不回写开发分支或本地工作树。以当前默认分支合入请求源码后分配新的 `YYYY.MM.DD.N`，候选 PR 指向准确 commit/tree。组织允许相关权限，只在这两个产品仓库启用 Actions 创建候选 PR。
+- 默认分支 workflow 固定 brew-ci `621c6617d61a31229673464de1ca3776e7b1aba9`，设置 `VERSION_SCHEME=compact`。协调脚本创建独立 `release/auto-<run-id>` 分支与候选 PR，不回写开发分支或本地工作树。`yyMMdd.x` 的日期取上海时间，序号从 1 开始，在本仓跨日递增，不补零。`release-state` 的 `.compact-reservation.json` 保存预留记录，中断后重试原 run，已预留的序号不可重新分配。
+- `VERSION`、`omcli --version`、压缩包及 Sentry release 使用同一短版本。Beta 标签为 `v<版本>-beta.<run-id>`，正式标签为 `v<版本>`。历史标签不变。首次发布前开发测试使用隔离的 `261229.1` 示例，不预留编号。
 - 包构建与单元/回归测试、CodeQL 快速语言扫描并行。Beta 只等包和必要分发验证，不等质量测试；Beta 可在安装体验前因 CI 已通过而自动提升。
 - Beta、manifest、SHA 不可覆盖。重试已存在的 Beta 时下载原制品，不重新构建。失败保留候选与 CI 证据；修复后创建新版本，旧版本不覆盖。
 - `release-state` 分支保留最新候选与版本预留。准备候选、移动 Beta feed、正式提升共用 publication concurrency；构建/测试不持有发布锁。发布前核对候选身份及开发 PR 最新 head，已取代候选不得写 feed 或正式版。
@@ -26,20 +27,21 @@ gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 
 ## 构建与安装
 
-开发 PR 在 Ubuntu 上执行可移植测试，更新同一 PR 会取消旧的 Tests 运行。只有同仓库 PR
-的合并提交与事件双方 SHA 相符，且只修改根目录 README.md、AGENTS.md 或 RELEASING.md
-时才省去 macOS。其他情况（包括 fork 或无法确认差异）运行 macOS 构建和平台测试。
-独立的 `test` 汇总任务要求 Linux 成功，并检查 Mac 结果或明确的纯文档证据。
-CodeQL 仍在 PR 和主线独立运行。发行不使用开发 PR 的状态或制品作为通过依据。
+开发 PR 在 Ubuntu 上执行 `sh tests/test.sh`、工作流回归与交叉打包。仅同仓库合并提交的
+父提交与事件 SHA 一致，且改动全部属于 `tests.yml` 明列的可移植业务、测试或文档时
+省去 Mac。原生边界、打包、依赖、未知差异和 fork 需要一次 Mac 验证。独立的 `test`
+汇总 Linux 与适用的 Mac 结果。发行重新检出准确候选，不采用开发 PR 的状态或制品。
 
-每个发行候选只分配一个 macOS 构建任务。新包执行一次 `make -j3 build`，两次归档
-比较字节，再校验 manifest、摘要和包内三个可执行文件。重试已有 Beta 时下载原包
-并执行相同校验。`OMCLI_PLATFORM_ONLY=1 sh tests/test.sh` 在 Mac 上检查包内程序、
-原生 helper 和模拟更新，覆盖 BSD 工具和 Sentry。上传后按本次任务返回的制品 ID 取包。
-Beta 等待这部分分发验证，无需等待并行的 Ubuntu 回归测试或 CodeQL。
+Ubuntu 使用 Go 1.27.5 和 `CGO_ENABLED=0` 构建一次 Darwin arm64 三入口。
+`python3 -I tests/package.py build` 用固定的 brew-ci 打包两次并比对字节，校验
+manifest、摘要、Mach-O 和 Go 构建信息，使用真实归档及校验文件运行隔离更新回归。
+本地将 `BREW_CI` 指向固定提交的检出目录。已有 Beta 走 `reuse`，不再编译产品。
+Beta 和 `macos-26` 都按同一 artifact ID 取包。Beta 不等待 macOS 或其他质量任务。
+Mac 用 `python3 -I tests/package.py native` 再验提交、tree、清单、摘要、签名、架构、
+动态依赖、二进制版本、离线 Sentry 状态及原生只读入口，不在 Mac 编译。
 
-Ubuntu 从准确候选 SHA 执行 `make build-cli` 与 `OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`，
-CodeQL 分析 Actions 和 C/C++。只有两者及 macOS 打包验证全部成功，独立状态任务才将 `test`
+Ubuntu 另行执行隔离回归和 CodeQL Actions、Go 扫描，Go 分析目标包含 Darwin 文件。
+只有 Linux 测试、打包、Mac 验证和安全扫描全部通过，独立状态任务才将 `test`
 回写为成功并允许正式提升。仅协调脚本生成的候选版本提交使用 `[skip ci]`，避免机器人
 创建 PR 时重复请求审批。检查候选时以发行 run 和候选 SHA 的 `test` 状态为准。
 若 GitHub 仍产生待审批检查，核对保护规则和实际状态，不绕过检查。

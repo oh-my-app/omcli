@@ -15,13 +15,13 @@ jobs:
   scope:
     runs-on: ubuntu-latest
     outputs:
-      docs_only: ${{ steps.scope.outputs.docs_only }}
+      linux_only: ${{ steps.scope.outputs.linux_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Recognize documentation-only changes
+      - name: Recognize portable changes on a verified merge
         id: scope
         if: github.event.pull_request.head.repo.full_name == github.repository
         env:
@@ -33,46 +33,81 @@ jobs:
           while IFS= read -r change; do
             case "$change" in
               $'M\tREADME.md'|$'M\tRELEASING.md'|$'M\tAGENTS.md') ;;
+              $'M\tinternal/cli/usage.go'|$'M\tinternal/cli/ncdu.go'|$'M\tinternal/cli/sentry.go') ;;
+              $'M\tinternal/cli/devices.go'|$'M\tinternal/cli/cli_test.go'|$'M\tinternal/cli/update_test.go') ;;
+              $'M\ttests/contract.py'|$'M\ttests/test.sh') ;;
               *) exit 0 ;;
             esac
           done <<< "$changes"
-          echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          echo 'linux_only=true' >> "$GITHUB_OUTPUT"
 
-  posix-shell:
+  linux:
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build portable CLI and run shell checks
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: oh-my-infra/brew-ci
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          path: .release-automation
+          persist-credentials: false
+      - name: Run isolated contracts and verify the cross-built archive
         run: |
-          set -eu
-          make build-cli
-          OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
+          sh tests/test.sh
           ruby .github/tests/workflows.rb
           git diff --check
+          python3 -I tests/package.py build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: upload
+        with:
+          name: pr-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          retention-days: 2
+          if-no-files-found: error
 
   macos:
-    needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
+    needs: [scope, linux]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.scope.result != 'success' || needs.scope.outputs.linux_only != 'true') }}
     runs-on: macos-26
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: make -j3 build && OMCLI_PLATFORM_ONLY=1 sh tests/test.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: oh-my-infra/brew-ci
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          path: .release-automation
+          persist-credentials: false
+      - run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+        env:
+          ARTIFACT_ID: ${{ needs.linux.outputs.artifact }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - run: python3 -I tests/package.py native
 
   test:
-    needs: [scope, posix-shell, macos]
+    needs: [scope, linux, macos]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require portable and applicable platform checks
         env:
-          PORTABLE: ${{ needs.posix-shell.result }}
-          DOCS_ONLY: ${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' }}
+          PORTABLE: ${{ needs.linux.result }}
+          LINUX_ONLY: ${{ needs.scope.result == 'success' && needs.scope.outputs.linux_only == 'true' }}
           MACOS: ${{ needs.macos.result }}
         run: |
           [[ "$PORTABLE" == success ]]
-          [[ "$MACOS" == success || ( "$DOCS_ONLY" == true && "$MACOS" == skipped ) ]]
+          [[ "$MACOS" == success || ( "$LINUX_ONLY" == true && "$MACOS" == skipped ) ]]
