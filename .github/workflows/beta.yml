@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
           path: .release-automation
           persist-credentials: false
       - name: Reserve latest candidate and isolated version PR
@@ -45,10 +45,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: omcli
+          VERSION_SCHEME: compact
           CANDIDATE_SKIP_PR_CI: '1'
         run: python3 .release-automation/scripts/fast_release.py prepare
 
-  posix-shell:
+  linux:
     needs: prepare
     if: needs.prepare.outputs.candidate != ''
     runs-on: ubuntu-latest
@@ -57,13 +58,16 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.candidate }}
           persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
       - run: |
-          make build-cli
-          OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
+          sh tests/test.sh
+          ruby .github/tests/workflows.rb
           git diff --check
 
   test:
-    needs: [prepare, posix-shell, package, security]
+    needs: [prepare, linux, package, macos, security]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
     runs-on: ubuntu-latest
     permissions:
@@ -73,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          PASSED: ${{ needs.posix-shell.result == 'success' && needs.package.result == 'success' && needs.security.result == 'success' }}
+          PASSED: ${{ needs.linux.result == 'success' && needs.package.result == 'success' && needs.macos.result == 'success' && needs.security.result == 'success' }}
         run: |
           state=failure
           if [[ "$PASSED" == true ]]; then state=success; fi
@@ -96,7 +100,7 @@ jobs:
   package:
     needs: prepare
     if: needs.prepare.outputs.candidate != ''
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -112,7 +116,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
           path: .release-automation
           persist-credentials: false
       - name: Reject superseded candidates before build or signing
@@ -134,48 +138,13 @@ jobs:
             echo "Unable to verify existing Beta" >&2
             exit 1
           fi
-      - name: Build once and check reproducible packaging
-        if: steps.existing.outputs.reused != 'true'
-        run: |
-          set -euo pipefail
-          make -j3 build
-          python3 .release-automation/scripts/package_release.py --name omcli --version "$VERSION" \
-            --output "dist/omcli-$VERSION.tar.gz" VERSION bin LICENSE LICENSE-APACHE LICENSE-SIDECARLAUNCHER NOTICE README.md Makefile src tests
-          python3 .release-automation/scripts/package_release.py --name omcli --version "$VERSION" \
-            --output "$RUNNER_TEMP/repeat.tar.gz" VERSION bin LICENSE LICENSE-APACHE LICENSE-SIDECARLAUNCHER NOTICE README.md Makefile src tests
-          cmp "dist/omcli-$VERSION.tar.gz" "$RUNNER_TEMP/repeat.tar.gz"
-
-      - name: Record immutable artifact identity
-        if: steps.existing.outputs.reused != 'true'
-        run: python3 .release-automation/scripts/fast_release.py manifest
-      - name: Verify the packaged executables on macOS
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PY'
-          import json, os, sys, tarfile
-          from pathlib import Path
-          sys.path.insert(0, '.release-automation/scripts')
-          from fast_release import verify_payload
-          meta = json.loads(os.environ['RELEASE_JSON'])
-          payload = verify_payload(meta, Path('dist'))
-          with tarfile.open(Path('dist') / payload['asset']) as archive:
-              for name in ('omcli', 'omcli-lockscreen', 'omcli-sidecar'):
-                  member = archive.getmember(f"omcli-{meta['version']}/bin/{name}")
-                  if not member.isfile() or not member.mode & 0o100:
-                      raise ValueError(f'Invalid executable: {name}')
-                  target = Path('bin') / name
-                  target.parent.mkdir(exist_ok=True)
-                  if target.parent.is_symlink() or target.is_symlink():
-                      raise ValueError(f'Unsafe destination: {name}')
-                  data = archive.extractfile(member).read()
-                  if target.exists():
-                      if target.read_bytes() != data:
-                          raise ValueError(f'Packaged executable mismatch: {name}')
-                  else:
-                      target.write_bytes(data)
-                      target.chmod(0o755)
-          PY
-          OMCLI_PLATFORM_ONLY=1 sh tests/test.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Cross-build once or verify existing Beta without rebuilding it
+        env:
+          MODE: ${{ steps.existing.outputs.reused == 'true' && 'reuse' || 'build' }}
+        run: python3 -I tests/package.py "$MODE"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: upload
         with:
@@ -186,6 +155,33 @@ jobs:
             dist/*.sha256
             dist/release-manifest.json
           if-no-files-found: error
+
+  macos:
+    needs: [prepare, package]
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: oh-my-infra/brew-ci
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          path: .release-automation
+          persist-credentials: false
+      - run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+        env:
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - run: python3 -I tests/package.py native
 
   beta:
     needs: [prepare, package]
@@ -203,7 +199,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
           path: .release-automation
           persist-credentials: false
       - name: Prepare isolated Beta artifact directory
@@ -254,7 +250,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 3e9b4efed47c39262fd6601a55ef7d222b346ca0
+          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
           path: .release-automation
           persist-credentials: false
       - name: Protected merge and same-artifact automatic promotion

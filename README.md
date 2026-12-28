@@ -144,18 +144,19 @@ Desktop、Codex 或正在生成的响应，不应自动执行，也不能代替�
 
 ## 开发
 
+使用 Go 1.27.5、Make 和 Python 3。主程序和两个原生辅助程序均由 Go 构建，
+通过 purego v0.11.3 动态访问系统框架。发行目标为 Apple Silicon，无需 cgo 或 macOS SDK。
+
 ```sh
-make build
 sh tests/test.sh
+make build
 ```
 
-测试不会真实锁屏、扫描磁盘、打开 ncdu 界面、连接随航设备、连接 iPhone 或终止
-writer 进程。路由测试会替换外部执行边界。锁屏辅助程序只会被编译、检查是否为 Mach-O、
-确认没有链接私有框架，并执行只读的 `status` 和 `capabilities` 子命令；随航辅助程序只会被编译并
-检查是否为 Mach-O。两者都不会被请求执行真正的动作。
-
-在 Linux 上用 `make build-cli` 和 `OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`
-检查命令路由、参数、模拟外部命令和 Sentry。macOS 上不设测试模式时会运行全套检查。
+`make test` 与 `sh tests/test.sh` 等价。测试使用临时 HOME、替身命令和模拟传输，
+覆盖命令行、更新、Sentry 与原生调用边界。`make build-cli` 生成当前主机可执行的 CLI。
+`make build` 在 Linux 或 macOS 上生成 `bin/omcli`、`bin/omcli-lockscreen` 和
+`bin/omcli-sidecar` 三个 macOS arm64 程序。Linux 无法直接执行这些 Mach-O。
+Mac 验收只读检查交叉编译包的签名、架构、版本、离线配置、锁屏状态与能力及随航帮助。
 
 ## 发布
 
@@ -167,6 +168,9 @@ writer 进程。路由测试会替换外部执行边界。锁屏辅助程序只�
 文档维护不自动发版；真实系统行为仍由用户体验确认。
 
 ## 自更新
+
+新版使用 `yyMMdd.x`，例如 `261229.1`。旧版安装需通过 Homebrew 或官方发行包
+一次性换到新格式，旧版更新器不识别短版本。新版本只解析短版本标签。
 
 `omcli update --check` 只检查最新稳定 Release；`omcli update` 校验 SHA-256、归档路径、
 版本和原生 helpers 后，将新版本原子切换到 `~/.local/share/omcli/current`。Homebrew Cellar
@@ -206,6 +210,10 @@ OMCLI_SENTRY_DISABLED=1 omcli sentry status
 停止额外的 DSN 注入，并在当前终端执行 `unset OMCLI_SENTRY_DSN_FILE SENTRY_DSN`。
 升级不会写入这些配置。
 
+用户级委托只执行一次。版本探测、委托和外部工具均不继承 `SENTRY_DSN` 或
+`SENTRY_AUTH_TOKEN`。委托时若设置了单次 `SENTRY_DSN`，该次上报会停用，避免改用
+其他配置。跨版本长期启用请用私有文件。需要单次注入时可直接运行目标版本的程序。
+
 只在锁屏、ncdu 扫描、随航连接或断开、Codex 恢复、稳定版或 Beta 安装失败时尝试上报。
 成功、帮助、参数校验、查询、设备选择、用户中断和 iPhone SSH 不上报。事件只使用固定
 操作名、退出码、耗时（整秒）、版本、环境和事件元数据。原始报错、参数、设备名、路径、
@@ -230,7 +238,7 @@ omcli 集成代码、iPhone USB 命令和 `codex` 使用 [MIT License](LICENSE)�
 许可证见 [LICENSE-SIDECARLAUNCHER](LICENSE-SIDECARLAUNCHER)。从
 `omzcj/dotfiles` 迁移的 ncdu 封装，以及从 `omzcj/lockscreen` 迁移的锁屏
 辅助程序，继续使用 [Apache License 2.0](LICENSE-APACHE)；组件说明见
-[NOTICE](NOTICE)。
+[NOTICE](NOTICE)。purego 使用 Apache 2.0，Go 运行时的 BSD 许可见 [LICENSE-GO](LICENSE-GO)。
 
 ## 维护入口
 

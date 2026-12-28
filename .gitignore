@@ -1,4 +1,6 @@
 bin/
+dist/
+.build/
 
 __pycache__/
 *.pyc
