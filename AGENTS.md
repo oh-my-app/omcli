@@ -5,7 +5,8 @@
 ## 开发
 
 - 开始前检查 Git 状态，保留用户与其他会话的修改；不要 reset、clean、stash、强推或擅自切换分支。
-- 源码修改应补充隔离的自动化测试并同步用户文档。`sh tests/test.sh` 在主机运行 Go 测试和隔离黑盒回归。`make build` 交叉生成三个 Darwin arm64 入口。Mac 只验证 Linux 生成的同一包，不重新编译。
+- 源码修改应补充隔离的自动化测试并同步用户文档。`sh tests/test.sh` 在主机运行 Go 测试和隔离黑盒回归。`make build` 交叉生成唯一的 Darwin arm64 程序 `bin/omcli`，原生子进程复用同一个文件。
+- PR、主线和候选检查均在 Linux 运行。按 `RELEASING.md` 用固定的 brew-ci 验证单文件包、Mach-O 和隔离更新。macOS 原生只读检查可手动补充，不是发行门禁。
 - 不在本地测试真实功能，不把开发产物安装到 Homebrew prefix。不得执行锁屏、磁盘扫描或清理、Sidecar 连接、iPhone SSH、Codex writer 恢复等有副作用的命令。
 - 自动化检查通过不等于功能已经人工验证；交付时明确列出未做的运行时验证。
 

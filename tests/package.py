@@ -1,4 +1,4 @@
-"""Use the pinned brew-ci packager and verify the same archive on both runners."""
+"""Check the single-binary archive with the pinned brew-ci verifier."""
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,6 @@ TOOLS = Path(os.environ.get("BREW_CI", ROOT / ".release-automation")).resolve() 
 sys.path.insert(0, str(TOOLS))
 from fast_release import manifest, verify_payload
 
-PROGRAMS = ("omcli", "omcli-lockscreen", "omcli-sidecar")
 DOCS = ("LICENSE", "LICENSE-APACHE", "LICENSE-GO", "LICENSE-SIDECARLAUNCHER", "NOTICE", "README.md")
 
 
@@ -25,8 +24,6 @@ def metadata():
             raise ValueError("candidate version mismatch")
     else:
         # Offline test identity, never used for publication.
-        if version == "2026.12.28.2":
-            version = "261229.1"
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
         meta = dict(product="omcli", version=version, version_scheme="compact", source=sha,
@@ -43,8 +40,7 @@ def build(meta, dist, tmp):
     subprocess.run(["make", "build", "VERSION=" + version], check=True)
     (tmp / "VERSION").write_text(version + "\n")
     (tmp / "bin").mkdir()
-    for name in PROGRAMS:
-        shutil.copy2(ROOT / "bin" / name, tmp / "bin" / name)
+    shutil.copy2(ROOT / "bin/omcli", tmp / "bin/omcli")
     for name in DOCS:
         shutil.copy2(ROOT / name, tmp / name)
     archive = dist / f"omcli-{version}.tar.gz"
@@ -66,26 +62,27 @@ def native(directory, version):
         if proc.returncode not in codes:
             raise RuntimeError(f"{args} returned {proc.returncode}: {proc.stderr}")
         return proc.stdout.strip()
-    for name in PROGRAMS:
-        run("/usr/bin/codesign", "--verify", "--strict", directory / name)
-        if run("/usr/bin/lipo", "-archs", directory / name) != "arm64":
-            raise ValueError("wrong architecture")
-        if "PrivateFrameworks" in run("/usr/bin/otool", "-L", directory / name):
-            raise ValueError("unexpected static dependency")
     cli = directory / "omcli"
+    run("/usr/bin/codesign", "--verify", "--strict", cli)
+    if run("/usr/bin/lipo", "-archs", cli) != "arm64":
+        raise ValueError("wrong architecture")
+    if "PrivateFrameworks" in run("/usr/bin/otool", "-L", cli):
+        raise ValueError("unexpected static dependency")
     if run(cli, "--version") != "omcli " + version:
         raise ValueError("wrong executable version")
     if run(cli, "sentry", "status") != f"status=no_dsn source=none version={version}":
         raise ValueError("reporting enabled unexpectedly")
     run(cli, "lockscreen", "status", codes=(0, 1, 3))
-    if "direct.symbol=" not in run(directory / "omcli-lockscreen", "capabilities"):
+    if "direct.symbol=" not in run(cli, "--internal-lockscreen", "capabilities"):
         raise ValueError("missing capabilities")
-    if "Usage: omcli sidecar" not in run(directory / "omcli-sidecar", "help"):
+    if "Usage: omcli sidecar" not in run(cli, "sidecar", "help"):
         raise ValueError("missing Sidecar entry")
 
 
 def main(mode):
     os.chdir(ROOT)
+    if os.environ.setdefault("OMCLI_PACKAGE_LAYOUT", "single") != "single":
+        raise ValueError("expected OMCLI_PACKAGE_LAYOUT=single")
     meta = metadata()
     dist = ROOT / "dist"
     with tempfile.TemporaryDirectory() as tmp:
@@ -97,12 +94,17 @@ def main(mode):
         binaries = scratch / "checked"
         binaries.mkdir()
         with tarfile.open(archive) as tar:
-            for name in PROGRAMS:
-                data = tar.extractfile(f"omcli-{meta['version']}/bin/{name}").read()
-                if mode == "build" and data != (ROOT / "bin" / name).read_bytes():
-                    raise ValueError(f"packaged executable mismatch: {name}")
-                (binaries / name).write_bytes(data)
-                (binaries / name).chmod(0o700)
+            entry = tar.getmember(f"omcli-{meta['version']}/bin/omcli")
+            if not entry.isfile() or not entry.mode & 0o100:
+                raise ValueError("missing executable mode")
+            data = tar.extractfile(entry).read()
+            if mode == "build" and data != (ROOT / "bin/omcli").read_bytes():
+                raise ValueError("packaged executable mismatch")
+            if not all(marker in data for marker in (meta["version"].encode() + b"\0",
+                                                     b"SACLockScreenImmediate", b"SidecarDisplayManager")):
+                raise ValueError("missing version or native entry in Mach-O")
+            (binaries / "omcli").write_bytes(data)
+            (binaries / "omcli").chmod(0o700)
         if mode == "native":
             native(binaries, meta["version"])
         else:

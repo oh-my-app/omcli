@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = os.getenv("OMCLI_TEST_VERSION") or (ROOT / "VERSION").read_text().strip()
+VERSION = (ROOT / "VERSION").read_text().strip()
 CLI = ROOT / ".build/host/omcli"
 
 
@@ -65,22 +65,20 @@ class Contract(unittest.TestCase):
         for request in ("lock direct", "lock --method", "--method bad", "lock --method auto extra"):
             self.command("lockscreen", *request.split(), code=2)
 
-    def test_sibling_helpers(self):
-        self.command("lockscreen", "status", code=1)
-        self.command("sidecar", "list", code=1)
-        for layout in ("libexec", "bin"):
-            self.tools = self.home / layout
-            self.tools.mkdir()
-            shutil.copy2(CLI, self.tools / "omcli")
-            self.cli = self.home / ("alias-" + layout)
-            self.cli.symlink_to(Path(layout) / "omcli")
-            self.tool("omcli-lockscreen", 'test "$1" = status\nprintf "locked\\n"\n')
-            self.tool("omcli-sidecar", 'printf "%s\\n" "$@"\nexit "${MOCK_EXIT:-0}"\n')
-            self.assertEqual(self.command("lockscreen", "status")[0], "locked\n")
-            self.assertEqual(self.command("lockscreen")[0], "screen is already locked\n")
-            for action in ("connect", "disconnect"):
-                self.assertEqual(self.command("sidecar", action, "Desk iPad")[0], action + "\nDesk iPad\n")
-                self.command("sidecar", action, MOCK_EXIT="4", code=4)
+    def test_optional_ncdu_and_update_help(self):
+        self.env["PATH"] = str(self.tools)
+        self.assertEqual(len([line for line in self.command()[0].splitlines() if "update" in line]), 1)
+        for option in ("--check", "--check-beta", "--beta", "--reset"):
+            self.assertIn(option, self.command("update", "help")[0])
+        for cmd in ([], ["list"], ["prune", "--dry-run"]):
+            self.command("ncdu", *cmd)
+        for cmd in (["read"], ["dump", "missing"], ["read", "missing"]):
+            self.assertNotIn("brew install", self.command("ncdu", *cmd, code=1)[1])
+        snapshot = self.home / "fixture.ncdu"
+        snapshot.touch()
+        for cmd in (["read", snapshot], ["dump", self.home]):
+            self.assertIn("brew install ncdu", self.command("ncdu", *cmd, code=1)[1])
+        self.assertFalse(Path(self.env["XDG_STATE_HOME"]).exists())
 
     def test_ncdu_managed_files(self):
         self.tool("ncdu", """
@@ -169,8 +167,6 @@ exit "${MOCK_EXIT:-0}"
         (target / "VERSION").write_text(VERSION + "\n")
         (target / ".release-tag").write_text("v" + tag + "\n")
         (root / "current").symlink_to("releases/" + tag)
-        for helper in ("omcli-lockscreen", "omcli-sidecar"):
-            self.tool(helper, "exit 99")
         self.tool("omcli", f"""
 test "$OMCLI_USE_BUNDLED" = 1
 test -z "${{SENTRY_DSN-}}${{SENTRY_AUTH_TOKEN-}}"

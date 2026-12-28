@@ -10,9 +10,7 @@ Commands:
   iphone [command]       Connect to an iPhone SSH server over USB
   codex [command]        Recover from Codex thread-writer lock conflicts
   sentry [status|test]   Inspect reporting locally or send one synthetic event
-  update [--check]       Check for or install the latest stable release
-  update --beta          Install the latest published beta candidate
-  update --reset         Remove the user-level update override
+  update [options]       Manage user-level releases (see update --help)
   help                   Show this help
 
 Options:
@@ -23,7 +21,6 @@ Run "omcli ncdu help" for ncdu snapshot commands.
 Run "omcli sidecar help" for Sidecar commands.
 Run "omcli iphone help" for iPhone USB commands.
 Run "omcli codex help" for Codex recovery commands.
-Run "omcli update --help" for self-update commands.
 Run "omcli lockscreen help" for lock screen commands.`,
 	"codex": `Usage: omcli codex recover
 
@@ -41,10 +38,10 @@ Options:
   --check  Report whether a newer stable release is available
   --beta   Download and activate the latest beta candidate
   --check-beta  Report whether a different beta candidate is available
-  --reset  Remove user-level releases and use the Homebrew version
-  -h, --help  Show this help
+  --reset  Remove user releases; the launcher fetches stable on next use
+  help, -h, --help  Show this help
 
-Set OMCLI_USE_BUNDLED=1 to bypass a user-level release for one command.`,
+Set OMCLI_USE_BUNDLED=1 when running a downloaded binary directly to skip delegation.`,
 	"sentry": `Usage: omcli sentry status|test
 status   Check local configuration without sending data
 test     Send one synthetic event to sentry-smoke
@@ -98,6 +95,7 @@ Exit status: 0 locked, 1 not locked, 2 usage error, 3 lock unavailable.`,
 
 Create, read, list, and prune ncdu snapshots.
 Running without a command displays this help and does not scan the disk.
+Only dump and read require ncdu (brew install ncdu).
 
 Commands:
   dump [DIRECTORY]       Scan DIRECTORY, or the startup volume when omitted

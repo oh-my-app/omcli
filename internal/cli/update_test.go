@@ -43,12 +43,20 @@ func synthetic(t *testing.T, v, defect string) string {
 	add("", tar.TypeDir, "")
 	add("bin/", tar.TypeDir, "")
 	add("VERSION", tar.TypeReg, v+"\n")
-	for _, n := range []string{"omcli", "omcli-lockscreen", "omcli-sidecar"} {
-		if n != defect {
-			add("bin/"+n, tar.TypeReg, "fixture")
-		}
+	if defect == "noexec" {
+		must(t, w.WriteHeader(&tar.Header{Name: name + "/bin/omcli", Mode: 0644, Size: 1}))
+		_, err := w.Write([]byte("x"))
+		must(t, err)
+	} else if defect == "empty" {
+		add("bin/omcli", tar.TypeReg, "")
+	} else if defect != "omcli" {
+		add("bin/omcli", tar.TypeReg, "fixture")
 	}
 	switch defect {
+	case "omcli-lockscreen", "omcli-sidecar":
+		add("bin/"+defect, tar.TypeReg, "fixture")
+	case "extra":
+		add("bin/nested/", tar.TypeDir, "")
 	case "symlink":
 		add("link", tar.TypeSymlink, "")
 	case "hardlink":
@@ -71,7 +79,7 @@ func synthetic(t *testing.T, v, defect string) string {
 }
 
 func TestUnsafeArchive(t *testing.T) {
-	for _, defect := range []string{"symlink", "hardlink", "traversal", "duplicate", "tag", "omcli", "omcli-lockscreen", "omcli-sidecar"} {
+	for _, defect := range []string{"symlink", "hardlink", "traversal", "duplicate", "tag", "omcli", "empty", "noexec", "extra", "omcli-lockscreen", "omcli-sidecar"} {
 		path := synthetic(t, "261229.1", defect)
 		if unpack(path, filepath.Join(t.TempDir(), "stage"), "261229.1") == nil {
 			t.Fatal(defect)
@@ -95,7 +103,8 @@ func TestPackagedUpdate(t *testing.T) {
 	}
 	a.version = "000101.1"
 	beta := "v" + v + "-beta.1"
-	badSum, wrongVersion := false, false
+	badSum, wrongVersion, failed := false, false, false
+	downloads := 0
 	a.command = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		if name != "/usr/bin/curl" {
 			if !strings.HasPrefix(name, a.updateRoot()+"/") || !slices.Equal(args, []string{"--version"}) {
@@ -113,6 +122,10 @@ func TestPackagedUpdate(t *testing.T) {
 			return mock(ctx, releasesURL+"/tag/v"+v, 0)
 		case strings.HasPrefix(last, "https://api.github.com/"):
 			return mock(ctx, `[{"tag_name":"v261229.1-beta.9","prerelease":true,"draft":true},{"tag_name":"`+beta+`","prerelease":true}]`, 0)
+		}
+		downloads++
+		if failed {
+			return mock(ctx, "", 22)
 		}
 		source := archive
 		if strings.HasSuffix(last, ".sha256") {
@@ -152,7 +165,15 @@ func TestPackagedUpdate(t *testing.T) {
 		t.Fatal("bypass")
 	}
 	t.Setenv("OMCLI_USE_BUNDLED", "")
+	if a.update("--beta") != 0 || downloads != 2 {
+		t.Fatal("same beta downloaded twice")
+	}
 	beta = "v" + v + "-beta.2"
+	failed = true
+	if a.update("--beta") == 0 || a.currentTag() != "v"+v+"-beta.1" {
+		t.Fatal("download failure changed current")
+	}
+	failed = false
 	if a.update("--beta") != 0 || a.currentTag() != beta {
 		t.Fatal("beta counter")
 	}
@@ -170,6 +191,19 @@ func TestPackagedUpdate(t *testing.T) {
 		t.Fatalf("same version promotion %s", a.err)
 	}
 	releases := filepath.Join(a.updateRoot(), "releases")
+	before := downloads
+	if a.update("install") != 0 || downloads != before {
+		t.Fatal("same stable downloaded twice")
+	}
+	if link, err := os.Readlink(filepath.Join(a.updateRoot(), "current")); err != nil || link != "releases/"+v {
+		t.Fatal("launcher link", link, err)
+	}
+	metadata := filepath.Join(releases, v, "VERSION")
+	must(t, os.WriteFile(metadata, []byte("000101.1"), 0600))
+	if a.currentTag() != "" {
+		t.Fatal("inconsistent version accepted")
+	}
+	must(t, os.WriteFile(metadata, []byte(v+"\n"), 0600))
 	entries, err := os.ReadDir(releases)
 	must(t, err)
 	if len(entries) != 2 {
@@ -181,7 +215,13 @@ func TestPackagedUpdate(t *testing.T) {
 	if a.update("--beta") == 0 || a.currentTag() != "v"+v {
 		t.Fatal("symlink accepted")
 	}
+	config := filepath.Join(a.home, ".config/omcli/sentry.dsn")
+	must(t, os.MkdirAll(filepath.Dir(config), 0700))
+	must(t, os.WriteFile(config, []byte("fixture"), 0600))
 	if a.update("--reset") != 0 || realDir(releases) || a.currentTag() != "" {
 		t.Fatal("reset")
+	}
+	if data, err := os.ReadFile(config); err != nil || string(data) != "fixture" {
+		t.Fatal("reset changed configuration")
 	}
 }

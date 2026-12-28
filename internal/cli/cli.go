@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+const (
+	lockMode    = "--internal-lockscreen"
+	sidecarMode = "--internal-sidecar"
+)
+
 type app struct {
 	ctx                 context.Context
 	version, self, home string
@@ -26,6 +31,10 @@ type app struct {
 }
 
 func Main(version string, args []string) int {
+	// A child must stay on the parent's binary even if current changes.
+	if len(args) > 0 && (args[0] == lockMode || args[0] == sidecarMode) {
+		return native(args[0], args[1:])
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "omcli: cannot resolve executable path")
@@ -110,7 +119,6 @@ func executable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
 }
-func (a *app) helper(name string) string { return filepath.Join(filepath.Dir(a.self), "omcli-"+name) }
 func first(args []string, fallback string) string {
 	if len(args) == 0 || args[0] == "" {
 		return fallback
@@ -193,11 +201,7 @@ func (a *app) route(args []string) int {
 			if len(args) > 1 {
 				return a.fail("sidecar " + sub + " accepts at most one device")
 			}
-			path := a.helper(name)
-			if !executable(path) {
-				return a.fail("sidecar helper is not installed")
-			}
-			run := func() int { return a.invoke(path, append([]string{sub}, args...)...) }
+			run := func() int { return a.invoke(a.self, append([]string{sidecarMode, sub}, args...)...) }
 			if sub == "list" {
 				return run()
 			}
