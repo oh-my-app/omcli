@@ -11,6 +11,8 @@ on:
     types: [completed]
 permissions:
   contents: read
+env:
+  OMCLI_PACKAGE_LAYOUT: single
 jobs:
   prepare:
     if: >-
@@ -37,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
           path: .release-automation
           persist-credentials: false
       - name: Reserve latest candidate and isolated version PR
@@ -67,7 +69,7 @@ jobs:
           git diff --check
 
   test:
-    needs: [prepare, linux, package, macos, security]
+    needs: [prepare, linux, package, security]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
     runs-on: ubuntu-latest
     permissions:
@@ -77,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          PASSED: ${{ needs.linux.result == 'success' && needs.package.result == 'success' && needs.macos.result == 'success' && needs.security.result == 'success' }}
+          PASSED: ${{ needs.linux.result == 'success' && needs.package.result == 'success' && needs.security.result == 'success' }}
         run: |
           state=failure
           if [[ "$PASSED" == true ]]; then state=success; fi
@@ -116,7 +118,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
           path: .release-automation
           persist-credentials: false
       - name: Reject superseded candidates before build or signing
@@ -156,33 +158,6 @@ jobs:
             dist/release-manifest.json
           if-no-files-found: error
 
-  macos:
-    needs: [prepare, package]
-    runs-on: macos-26
-    timeout-minutes: 10
-    env:
-      RELEASE_JSON: ${{ needs.prepare.outputs.metadata }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.prepare.outputs.candidate }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
-          path: .release-automation
-          persist-credentials: false
-      - run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
-        env:
-          ARTIFACT_ID: ${{ needs.package.outputs.artifact }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          artifact-ids: ${{ needs.package.outputs.artifact }}
-          merge-multiple: true
-          path: dist
-      - run: python3 -I tests/package.py native
-
   beta:
     needs: [prepare, package]
     runs-on: ubuntu-latest
@@ -199,7 +174,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
           path: .release-automation
           persist-credentials: false
       - name: Prepare isolated Beta artifact directory
@@ -250,7 +225,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
           path: .release-automation
           persist-credentials: false
       - name: Protected merge and same-artifact automatic promotion

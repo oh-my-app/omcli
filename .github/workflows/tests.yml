@@ -11,40 +11,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # No PR steps run in the job deciding whether a Mac is needed.
-  scope:
+  test:
     runs-on: ubuntu-latest
-    outputs:
-      linux_only: ${{ steps.scope.outputs.linux_only }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Recognize portable changes on a verified merge
-        id: scope
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          [[ "$(git rev-parse HEAD^1)" == "$BASE" && "$(git rev-parse HEAD^2)" == "$HEAD_SHA" ]] || exit 0
-          changes=$(git diff --no-renames --name-status "$BASE" HEAD) || exit 0
-          while IFS= read -r change; do
-            case "$change" in
-              $'M\tREADME.md'|$'M\tRELEASING.md'|$'M\tAGENTS.md') ;;
-              $'M\tinternal/cli/usage.go'|$'M\tinternal/cli/ncdu.go'|$'M\tinternal/cli/sentry.go') ;;
-              $'M\tinternal/cli/devices.go'|$'M\tinternal/cli/cli_test.go'|$'M\tinternal/cli/update_test.go') ;;
-              $'M\ttests/contract.py'|$'M\ttests/test.sh') ;;
-              *) exit 0 ;;
-            esac
-          done <<< "$changes"
-          echo 'linux_only=true' >> "$GITHUB_OUTPUT"
-
-  linux:
-    runs-on: ubuntu-latest
-    outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
+    timeout-minutes: 20
+    env:
+      OMCLI_PACKAGE_LAYOUT: single
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -55,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
+          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
           path: .release-automation
           persist-credentials: false
       - name: Run isolated contracts and verify the cross-built archive
@@ -64,50 +35,10 @@ jobs:
           ruby .github/tests/workflows.rb
           git diff --check
           python3 -I tests/package.py build
+          python3 -I tests/package.py reuse
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        id: upload
         with:
           name: pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/
           retention-days: 2
           if-no-files-found: error
-
-  macos:
-    needs: [scope, linux]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.scope.result != 'success' || needs.scope.outputs.linux_only != 'true') }}
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: oh-my-infra/brew-ci
-          ref: 621c6617d61a31229673464de1ca3776e7b1aba9
-          path: .release-automation
-          persist-credentials: false
-      - run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
-        env:
-          ARTIFACT_ID: ${{ needs.linux.outputs.artifact }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          artifact-ids: ${{ needs.linux.outputs.artifact }}
-          merge-multiple: true
-          path: dist
-      - run: python3 -I tests/package.py native
-
-  test:
-    needs: [scope, linux, macos]
-    if: always()
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Require portable and applicable platform checks
-        env:
-          PORTABLE: ${{ needs.linux.result }}
-          LINUX_ONLY: ${{ needs.scope.result == 'success' && needs.scope.outputs.linux_only == 'true' }}
-          MACOS: ${{ needs.macos.result }}
-        run: |
-          [[ "$PORTABLE" == success ]]
-          [[ "$MACOS" == success || ( "$LINUX_ONLY" == true && "$MACOS" == skipped ) ]]

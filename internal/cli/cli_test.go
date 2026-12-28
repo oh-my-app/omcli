@@ -203,6 +203,27 @@ func TestIphone(t *testing.T) {
 	}
 }
 
+func TestSidecarChild(t *testing.T) {
+	for _, action := range []string{"list", "connect", "disconnect"} {
+		a := fixture(t)
+		args := []string{action}
+		if action != "list" {
+			args = append(args, "Desk iPad")
+		}
+		t.Setenv("SENTRY_DSN", "invalid")
+		t.Setenv("SENTRY_AUTH_TOKEN", "fixture")
+		a.command = func(ctx context.Context, name string, got ...string) *exec.Cmd {
+			if name != a.self || !slices.Equal(got, append([]string{sidecarMode}, args...)) {
+				t.Fatal("unexpected child", name, got)
+			}
+			return exec.CommandContext(ctx, "/bin/sh", "-c", `test -z "${SENTRY_DSN-}${SENTRY_AUTH_TOKEN-}" && exit 4`)
+		}
+		if code := a.route(append([]string{"sidecar"}, args...)); code != 4 {
+			t.Fatal(action, code)
+		}
+	}
+}
+
 func TestLockscreen(t *testing.T) {
 	for _, tc := range []struct {
 		method string
@@ -212,13 +233,16 @@ func TestLockscreen(t *testing.T) {
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			a := fixture(t)
-			must(t, os.WriteFile(a.helper("lockscreen"), nil, 0700))
 			locked := tc.method == "already"
 			var agentDir string
 			bootouts, checks := 0, 0
 			a.command = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 				switch filepath.Base(name) {
-				case "omcli-lockscreen":
+				case "omcli":
+					if name != a.self || len(args) != 2 || args[0] != lockMode {
+						t.Fatal("wrong lockscreen child", name, args)
+					}
+					args = args[1:]
 					switch args[0] {
 					case "status":
 						checks++
@@ -259,7 +283,7 @@ func TestLockscreen(t *testing.T) {
 					case "bootstrap":
 						data, err := os.ReadFile(args[2])
 						must(t, err)
-						if !bytes.Contains(data, []byte("<string>direct</string>")) {
+						if !bytes.Contains(data, []byte("<string>"+escaped(a.self)+"</string><string>"+lockMode+"</string><string>direct</string>")) {
 							t.Fatal("plist")
 						}
 						agentDir = filepath.Dir(args[2])

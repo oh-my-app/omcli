@@ -42,17 +42,20 @@ func inspect(file string) error {
 	for _, v := range info.Settings {
 		settings[v.Key] = v.Value
 	}
-	if info.Path != "github.com/oh-my-brew/omcli/cmd/"+filepath.Base(file) || settings["GOOS"] != "darwin" || settings["GOARCH"] != "arm64" || settings["CGO_ENABLED"] != "0" {
+	if info.Path != "github.com/oh-my-brew/omcli/cmd/omcli" || settings["GOOS"] != "darwin" || settings["GOARCH"] != "arm64" || settings["CGO_ENABLED"] != "0" {
 		return fmt.Errorf("unexpected Go build identity")
 	}
 	return nil
 }
 
 func main() {
-	for _, name := range []string{"omcli", "omcli-lockscreen", "omcli-sidecar"} {
-		if err := inspect(filepath.Join(os.Args[1], name)); err != nil {
-			fmt.Fprintln(os.Stderr, name, err)
-			os.Exit(1)
-		}
+	entries, err := os.ReadDir(os.Args[1])
+	if err != nil || len(entries) != 1 || entries[0].Name() != "omcli" {
+		fmt.Fprintln(os.Stderr, "expected only bin/omcli")
+		os.Exit(1)
+	}
+	if err := inspect(filepath.Join(os.Args[1], "omcli")); err != nil {
+		fmt.Fprintln(os.Stderr, "omcli", err)
+		os.Exit(1)
 	}
 }

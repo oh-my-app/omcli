@@ -92,10 +92,6 @@ func (a *app) ncdu(sub string, args []string) int {
 			return a.fail("ncdu read accepts at most one file")
 		}
 	}
-	tool, err := exec.LookPath("ncdu")
-	if err != nil {
-		return a.fail("ncdu is required")
-	}
 	group := ""
 	if sub == "dump" || len(args) > 0 {
 		request := first(args, "/")
@@ -105,7 +101,7 @@ func (a *app) ncdu(sub string, args []string) int {
 				return a.fail("not a snapshot file or directory: " + request)
 			}
 			if st.Mode().IsRegular() {
-				return a.readSnapshot(tool, request)
+				return a.readSnapshot(request)
 			}
 		}
 		if err != nil || !st.IsDir() {
@@ -124,22 +120,33 @@ func (a *app) ncdu(sub string, args []string) int {
 		}
 		group = a.group(target)
 		if sub == "dump" {
-			return a.dump(tool, target, group)
+			return a.dump(target, group)
 		}
 	}
 	all := a.snapshots(group)
 	if len(all) == 0 {
 		return a.fail("no managed ncdu snapshots found")
 	}
-	return a.readSnapshot(tool, all[0].path)
+	return a.readSnapshot(all[0].path)
 }
-func (a *app) readSnapshot(tool, path string) int {
+
+const missingNcdu = "ncdu not found; run brew install ncdu"
+
+func (a *app) readSnapshot(path string) int {
 	if syscall.Access(path, 4) != nil {
 		return a.fail("snapshot is not readable: " + path)
 	}
+	tool, err := exec.LookPath("ncdu")
+	if err != nil {
+		return a.fail(missingNcdu)
+	}
 	return a.invoke(tool, "-f", path, "--show-itemcount", "--show-percent")
 }
-func (a *app) dump(tool, target, group string) int {
+func (a *app) dump(target, group string) int {
+	tool, err := exec.LookPath("ncdu")
+	if err != nil {
+		return a.fail(missingNcdu)
+	}
 	if os.MkdirAll(group, 0700) != nil {
 		return a.fail("cannot create snapshot directory: " + group)
 	}

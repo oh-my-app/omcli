@@ -34,21 +34,14 @@ func (a *app) lockscreen(sub string, args []string) int {
 			return 2
 		}
 	}
-	helper := a.helper("lockscreen")
 	if sub != "lock" {
-		if !executable(helper) {
-			return a.fail("lockscreen helper is not installed")
-		}
 		if sub == "doctor" {
-			return a.doctor(helper)
+			return a.doctor()
 		}
-		return a.invoke(helper, "status")
+		return a.invoke(a.self, lockMode, "status")
 	}
 	return a.report("lockscreen.lock", func() int {
-		if !executable(helper) {
-			return a.fail("lockscreen helper is not installed")
-		}
-		switch _, code := a.capture(helper, "status"); code {
+		switch _, code := a.capture(a.self, lockMode, "status"); code {
 		case 0:
 			fmt.Fprintln(a.out, "screen is already locked")
 			return 0
@@ -58,16 +51,16 @@ func (a *app) lockscreen(sub string, args []string) int {
 			return 3
 		}
 		if method != "auto" {
-			return a.tryLock(helper, method)
+			return a.tryLock(method)
 		}
 		first := "agent"
 		if a.manager() == "Aqua" {
 			first = "direct"
 		}
-		if a.tryLock(helper, first) == 0 {
+		if a.tryLock(first) == 0 {
 			return 0
 		}
-		if a.ctx.Err() == nil && a.immediate() && a.tryLock(helper, "display-sleep") == 0 {
+		if a.ctx.Err() == nil && a.immediate() && a.tryLock("display-sleep") == 0 {
 			return 0
 		}
 		return a.fail("all automatic lock methods failed")
@@ -91,8 +84,8 @@ func (a *app) immediate() bool {
 	b, _ := a.cmd(a.ctx, "/usr/sbin/sysadminctl", "-screenLock", "status").CombinedOutput()
 	return bytes.Contains(b, []byte("delay is immediate"))
 }
-func (a *app) doctor(helper string) int {
-	state, _ := a.capture(helper, "status")
+func (a *app) doctor() int {
+	state, _ := a.capture(a.self, lockMode, "status")
 	if state != "locked" && state != "unlocked" {
 		state = "unknown"
 	}
@@ -105,9 +98,9 @@ func (a *app) doctor(helper string) int {
 		delay = "immediate"
 	}
 	fmt.Fprintf(a.out, "gui_domain=%s\nscreen_lock_delay=%s\ndisplay-sleep=%s\n", available[code == 0], delay, available[executable("/usr/bin/pmset")])
-	return a.invoke(helper, "capabilities")
+	return a.invoke(a.self, lockMode, "capabilities")
 }
-func (a *app) tryLock(helper, method string) int {
+func (a *app) tryLock(method string) int {
 	var code int
 	switch method {
 	case "display-sleep":
@@ -119,15 +112,15 @@ func (a *app) tryLock(helper, method string) int {
 			return 3
 		}
 	case "agent":
-		code = a.agent(helper, "direct")
+		code = a.agent("direct")
 	case "hotkey":
 		if a.manager() != "Aqua" {
-			code = a.agent(helper, "hotkey")
+			code = a.agent("hotkey")
 		} else {
-			code = a.invoke(helper, method)
+			code = a.invoke(a.self, lockMode, method)
 		}
 	case "direct":
-		code = a.invoke(helper, method)
+		code = a.invoke(a.self, lockMode, method)
 	default:
 		return 2
 	}
@@ -138,7 +131,7 @@ func (a *app) tryLock(helper, method string) int {
 		if a.ctx.Err() != nil {
 			return 130
 		}
-		if _, rc := a.capture(helper, "status"); rc == 0 {
+		if _, rc := a.capture(a.self, lockMode, "status"); rc == 0 {
 			fmt.Fprintf(a.out, "screen locked (method=%s)\n", method)
 			return 0
 		}
@@ -153,9 +146,9 @@ func escaped(value string) string {
 	return b.String()
 }
 
-// Launch the sibling executable directly. Its agent mode writes the result
+// Re-exec the same binary in the GUI session. Its agent mode writes the result
 // atomically so the parent can boot out the transient service on every exit.
-func (a *app) agent(helper, method string) int {
+func (a *app) agent(method string) int {
 	uid, user := a.console("%u"), a.console("%Su")
 	if !digits.MatchString(uid) || uid == "0" || user == "" || user == "unknown" || user == "root" || user == "loginwindow" || user == "_mbsetupuser" {
 		a.fail("no logged-in GUI user is available")
@@ -180,10 +173,10 @@ func (a *app) agent(helper, method string) int {
 	defer os.RemoveAll(dir)
 	result := filepath.Join(dir, "result")
 	plist := fmt.Sprintf(`<plist version="1.0"><dict><key>Label</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>%s</string></array>
+<key>ProgramArguments</key><array><string>%s</string><string>%s</string><string>%s</string></array>
 <key>EnvironmentVariables</key><dict><key>OMCLI_AGENT_RESULT</key><string>%s</string></dict>
 <key>StandardOutPath</key><string>%s/stdout</string><key>StandardErrorPath</key><string>%s/stderr</string>
-<key>RunAtLoad</key><false/></dict></plist>`, label, escaped(helper), method, escaped(result), escaped(dir), escaped(dir))
+<key>RunAtLoad</key><false/></dict></plist>`, label, escaped(a.self), lockMode, method, escaped(result), escaped(dir), escaped(dir))
 	path := filepath.Join(dir, "agent.plist")
 	if os.WriteFile(path, []byte(plist), 0600) != nil {
 		return 3

@@ -1,12 +1,11 @@
 // Adapted from SidecarLauncher. See LICENSE-SIDECARLAUNCHER.
-package main
+package sidecar
 
 import (
 	"fmt"
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -22,8 +21,6 @@ Commands:
 
 var sel = objc.RegisterName
 
-func init()                         { runtime.LockOSThread() }
-func main()                         { os.Exit(run(os.Args[1:])) }
 func fail(code int, msg string) int { fmt.Fprintln(os.Stderr, "omcli sidecar:", msg); return code }
 func supports(id objc.ID, method string) bool {
 	return id != 0 && objc.Send[bool](id, sel("respondsToSelector:"), sel(method))
@@ -98,7 +95,7 @@ func operate(manager objc.ID, d device, method string) int {
 	}
 	return 0
 }
-func run(args []string) (code int) {
+func Run(args []string) (code int) {
 	defer func() {
 		if recover() != nil {
 			code = fail(4, "SidecarCore is unavailable on this Mac")

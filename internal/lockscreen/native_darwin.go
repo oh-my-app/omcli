@@ -1,16 +1,15 @@
 // Derived from omzcj/lockscreen, Apache-2.0.
-package main
+package lockscreen
 
 import (
 	"fmt"
 	"github.com/ebitengine/purego"
 	"os"
-	"runtime"
 	"syscall"
 	"time"
 )
 
-const usage = `Usage: omcli-lockscreen <command>
+const usage = `Usage: omcli --internal-lockscreen <command>
 
 Commands:
   status        Print locked or unlocked
@@ -19,16 +18,15 @@ Commands:
   capabilities  Print native mechanism availability
   help          Show this help`
 
-func init() { runtime.LockOSThread() }
-func main() {
-	code := run(os.Args[1:])
-	if path := os.Getenv("OMCLI_AGENT_RESULT"); path != "" && len(os.Args) == 2 && (os.Args[1] == "direct" || os.Args[1] == "hotkey") {
+func Run(args []string) int {
+	code := run(args)
+	if path := os.Getenv("OMCLI_AGENT_RESULT"); path != "" && len(args) == 1 && (args[0] == "direct" || args[0] == "hotkey") {
 		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600); err == nil {
 			fmt.Fprint(f, code)
 			f.Close()
 		}
 	}
-	os.Exit(code)
+	return code
 }
 func unavailable(reason string) int { fmt.Fprintln(os.Stderr, "omcli lockscreen:", reason); return 3 }
 func library(name string) uintptr {
@@ -108,7 +106,7 @@ func authorized() bool {
 }
 func hotkey() int {
 	if !authorized() {
-		return unavailable("hotkey requires Accessibility permission for omcli-lockscreen")
+		return unavailable("hotkey requires Accessibility permission for omcli")
 	}
 	cg := library("CoreGraphics")
 	var create func(uintptr, uint16, bool) uintptr

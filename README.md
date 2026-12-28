@@ -21,7 +21,7 @@ omcli update
 omcli update --beta
 ```
 
-不带参数运行 `omcli` 只显示帮助，不会修改系统。项目仅支持运行 macOS
+不带参数运行 `omcli` 显示帮助。项目仅支持运行 macOS
 的 Apple Silicon（`arm64`）设备。
 
 ## 安装
@@ -29,6 +29,15 @@ omcli update --beta
 ```sh
 brew install oh-my-brew/tap/omcli
 ```
+
+Homebrew 安装启动器。首次使用时，启动器下载并校验稳定版，保存在
+`~/.local/share/omcli/`。之后直接运行本地版本，启动时无需联网检查更新。
+首次使用请预留网络连接。需要体验候选版时显式执行 `omcli update --beta`。
+
+从旧三文件版本迁移时，旧更新器会拒绝单文件包。待单文件稳定版和新版启动器
+均已发布，先用旧版 `omcli update --reset` 清除旧的用户级覆盖，再执行
+`brew update`、`brew reinstall oh-my-brew/tap/omcli` 和 `omcli --version`。
+这次迁移保留 Sentry 配置和 ncdu 快照。
 
 ## 命令
 
@@ -63,6 +72,7 @@ omcli lockscreen doctor
 
 ### ncdu 快照
 
+- `ncdu` 是可选依赖。只有扫描或打开快照时才需要，缺少时会提示 `brew install ncdu` 并退出。omcli 不自动安装。
 - `omcli ncdu` 和 `omcli ncdu help` 只显示帮助，不扫描磁盘。
 - `omcli ncdu dump [DIRECTORY]` 扫描指定目录；省略目录时扫描启动卷。只有扫描
   `/` 时才排除 `System`、`Volumes` 和 `~/.Trash`。线程数取自当前设备的
@@ -144,7 +154,7 @@ Desktop、Codex 或正在生成的响应，不应自动执行，也不能代替�
 
 ## 开发
 
-使用 Go 1.27.5、Make 和 Python 3。主程序和两个原生辅助程序均由 Go 构建，
+使用 Go 1.27.5、Make 和 Python 3。锁屏与随航在同一个 Go 程序的独立子进程中运行，
 通过 purego v0.11.3 动态访问系统框架。发行目标为 Apple Silicon，无需 cgo 或 macOS SDK。
 
 ```sh
@@ -154,36 +164,35 @@ make build
 
 `make test` 与 `sh tests/test.sh` 等价。测试使用临时 HOME、替身命令和模拟传输，
 覆盖命令行、更新、Sentry 与原生调用边界。`make build-cli` 生成当前主机可执行的 CLI。
-`make build` 在 Linux 或 macOS 上生成 `bin/omcli`、`bin/omcli-lockscreen` 和
-`bin/omcli-sidecar` 三个 macOS arm64 程序。Linux 无法直接执行这些 Mach-O。
-Mac 验收只读检查交叉编译包的签名、架构、版本、离线配置、锁屏状态与能力及随航帮助。
+`make build` 交叉生成唯一的 macOS arm64 程序 `bin/omcli`。Linux 验证 Mach-O
+结构和更新流程，无法运行 macOS 原生接口。
 
 ## 发布
 
 开发完成后从固定源码提交请求独立候选，构建与质量检查并行。Beta 包就绪后即可安装体验；
 必需检查通过后自动将同一 tar.gz 和 SHA-256 提升为正式 Release，不等待人工批准、不重新打包。
-过期候选不能提升。Release 包含 arm64 原生 helpers，安装时无需本地重新编译。
+过期候选不能提升。Release 包含预编译的 arm64 程序，安装时无需本地编译。
 
 发行入口、候选身份、重试和 Homebrew 边界见 [RELEASING.md](RELEASING.md)。
 文档维护不自动发版；真实系统行为仍由用户体验确认。
 
 ## 自更新
 
-新版使用 `yyMMdd.x`，例如 `261229.1`。旧版安装需通过 Homebrew 或官方发行包
-一次性换到新格式，旧版更新器不识别短版本。新版本只解析短版本标签。
+`omcli update help` 和 `omcli update --help` 显示所有选项。新版本只解析 `yyMMdd.x`
+格式。稳定版标签为 `v<版本>`，Beta 为 `v<版本>-beta.<run-id>`。
 
-`omcli update --check` 只检查最新稳定 Release；`omcli update` 校验 SHA-256、归档路径、
-版本和原生 helpers 后，将新版本原子切换到 `~/.local/share/omcli/current`。Homebrew Cellar
-保持不变，之后执行 Homebrew 安装的 `omcli` 会自动委派给较新的用户级版本。主程序会从
-自身所在目录加载原生 helpers，兼容 Homebrew 的 `libexec` 和用户级更新的 `bin` 布局。
+`omcli update --check` 只检查稳定版。`omcli update` 核对下载文件名、SHA-256、归档路径、
+唯一可执行文件和版本后，原子切换 `~/.local/share/omcli/current` 相对链接。
+链接指向 `releases/<完整标签去掉开头的 v>`，其中 `.release-tag` 保存带 `v` 的完整标签，
+`VERSION` 保存不含 Beta 后缀的版本，`bin/` 仅有 `omcli`。下载或校验失败时仍使用原版本。
 
 `omcli update --beta` 安装最新的 prerelease 候选，`--check-beta` 只检查。候选 tag
-单独记录，因此同一正式版本号的 `beta.1`、`beta.2` 仍能依次更新。普通
-`omcli update`、GitHub latest 和 Homebrew 不读取 beta；正式版发布后，普通更新会把
-同版本 beta 切回稳定通道。
+单独记录，同版本的不同候选仍能切换。已在目标标签时不重复下载。正式版发布后，
+普通 `omcli update` 会把同版本 Beta 切回稳定通道。
 
-`omcli update --reset` 删除用户级覆盖并恢复使用 Homebrew 版本。临时设置
-`OMCLI_USE_BUNDLED=1` 可对单次命令绕过用户级版本。更新目录只保留当前版本和前一个版本。
+更新保留当前和前一个版本。`omcli update --reset` 清除用户级版本和链接，保留配置及快照。
+下次通过启动器运行会重新下载稳定版。直接执行独立二进制时可用 `OMCLI_USE_BUNDLED=1`
+禁止该进程委派给用户级版本。
 
 ## 可选错误上报
 
@@ -233,11 +242,11 @@ OMCLI_SENTRY_DISABLED=1 omcli sentry status
 
 ## 许可证
 
-omcli 集成代码、iPhone USB 命令和 `codex` 使用 [MIT License](LICENSE)。随航 helper 基于
+omcli 集成代码、iPhone USB 命令和 `codex` 使用 [MIT License](LICENSE)。随航模块基于
 [SidecarLauncher](https://github.com/Ocasio-J/SidecarLauncher) 修改，其 MIT
 许可证见 [LICENSE-SIDECARLAUNCHER](LICENSE-SIDECARLAUNCHER)。从
 `omzcj/dotfiles` 迁移的 ncdu 封装，以及从 `omzcj/lockscreen` 迁移的锁屏
-辅助程序，继续使用 [Apache License 2.0](LICENSE-APACHE)；组件说明见
+模块，继续使用 [Apache License 2.0](LICENSE-APACHE)；组件说明见
 [NOTICE](NOTICE)。purego 使用 Apache 2.0，Go 运行时的 BSD 许可见 [LICENSE-GO](LICENSE-GO)。
 
 ## 维护入口

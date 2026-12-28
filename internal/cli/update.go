@@ -42,9 +42,23 @@ func newer(l, r string) bool {
 	return l > r
 }
 func (a *app) updateRoot() string { return filepath.Join(a.home, ".local/share/omcli") }
+func tagVersion(tag string) string {
+	v, _, _ := strings.Cut(strings.TrimPrefix(tag, "v"), "-beta.")
+	if !validVersion(v) || tag != "v"+v && !betaRE.MatchString(tag) {
+		return ""
+	}
+	return v
+}
+
 func (a *app) currentTag() string {
-	b, _ := os.ReadFile(filepath.Join(a.updateRoot(), "current/.release-tag"))
-	return strings.TrimSpace(string(b))
+	root := a.updateRoot()
+	link, err := os.Readlink(filepath.Join(root, "current"))
+	id, ok := strings.CutPrefix(link, "releases/")
+	if err != nil || !ok || tagVersion("v"+id) == "" || !realDir(root) ||
+		!realDir(filepath.Join(root, "releases")) || !installed(filepath.Join(root, link)) {
+		return ""
+	}
+	return "v" + id
 }
 func (a *app) binaryVersion(path string) string {
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
@@ -61,21 +75,12 @@ func (a *app) delegate() string {
 	if os.Getenv("OMCLI_USE_BUNDLED") == "1" || !filepath.IsAbs(a.home) {
 		return ""
 	}
-	root := a.updateRoot()
-	link, err := os.Readlink(filepath.Join(root, "current"))
-	if err != nil {
-		return ""
-	}
 	tag := a.currentTag()
-	v, _, _ := strings.Cut(strings.TrimPrefix(tag, "v"), "-beta.")
-	if !validVersion(v) || tag != "v"+v && !betaRE.MatchString(tag) || link != "releases/"+tag[1:] {
+	if tag == "" {
 		return ""
 	}
-	target := filepath.Join(root, link)
-	path := filepath.Join(target, "bin/omcli")
-	if !realDir(root) || !realDir(filepath.Dir(target)) || !installed(target) || !executable(path) {
-		return ""
-	}
+	v := tagVersion(tag)
+	path := filepath.Join(a.updateRoot(), "releases", tag[1:], "bin/omcli")
 	if resolved, err := filepath.EvalSymlinks(path); err != nil || resolved == a.self {
 		return ""
 	}
@@ -90,15 +95,38 @@ func realDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
-var releaseFiles = []string{"VERSION", ".release-tag", "bin/omcli", "bin/omcli-lockscreen", "bin/omcli-sidecar"}
+var releaseFiles = []string{"VERSION", ".release-tag", "bin/omcli"}
 
 func installed(dir string) bool {
 	if !realDir(dir) || !realDir(filepath.Join(dir, "bin")) {
 		return false
 	}
+	tag := "v" + filepath.Base(dir)
+	v := tagVersion(tag)
+	entries, err := os.ReadDir(filepath.Join(dir, "bin"))
+	if v == "" || err != nil || len(entries) != 1 || entries[0].Name() != "omcli" {
+		return false
+	}
 	for _, name := range releaseFiles {
 		st, err := os.Lstat(filepath.Join(dir, name))
-		if err != nil || !st.Mode().IsRegular() || strings.HasPrefix(name, "bin/") && st.Mode().Perm()&0100 == 0 {
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			return false
+		}
+		if name == "bin/omcli" {
+			if st.Mode().Perm()&0100 == 0 {
+				return false
+			}
+			continue
+		}
+		want := v
+		if name == ".release-tag" {
+			want = tag
+		}
+		if st.Size() > int64(len(want)+1) {
+			return false
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || strings.TrimSuffix(string(b), "\n") != want {
 			return false
 		}
 	}
@@ -138,12 +166,28 @@ func (a *app) update(sub string) int {
 		if st, err := os.Lstat(root); err == nil && !st.IsDir() {
 			return a.fail("unsafe update directory")
 		}
-		for _, name := range []string{"current", "releases"} {
-			if os.RemoveAll(filepath.Join(root, name)) != nil {
+		current := filepath.Join(root, "current")
+		if st, err := os.Lstat(current); err == nil && st.Mode()&os.ModeSymlink == 0 {
+			return a.fail("unsafe current link")
+		}
+		releases := filepath.Join(root, "releases")
+		if st, err := os.Lstat(releases); err == nil && !st.IsDir() {
+			return a.fail("unsafe releases directory")
+		}
+		if err := os.Remove(current); err != nil && !os.IsNotExist(err) {
+			return a.fail("cannot reset current release")
+		}
+		entries, err := os.ReadDir(releases)
+		if err != nil && !os.IsNotExist(err) {
+			return a.fail("cannot read user-level updates")
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && tagVersion("v"+entry.Name()) != "" && os.RemoveAll(filepath.Join(releases, entry.Name())) != nil {
 				return a.fail("cannot remove user-level updates")
 			}
 		}
-		fmt.Fprintln(a.out, "removed user-level omcli updates; the Homebrew version will be used")
+		_ = os.Remove(releases) // Only if empty. Leave unrelated files alone.
+		fmt.Fprintln(a.out, "removed user-level omcli updates; the launcher will fetch stable on next use")
 		return 0
 	case "--check", "--check-beta", "install", "--beta":
 	default:
@@ -199,17 +243,35 @@ func unpack(archive, dir, v string) error {
 			continue
 		}
 		name, ok := strings.CutPrefix(h.Name, prefix)
-		name = strings.TrimSuffix(name, "/")
+		if h.Typeflag == tar.TypeDir {
+			name = strings.TrimSuffix(name, "/")
+		}
 		if !ok || !filepath.IsLocal(name) || name == "." || filepath.Clean(name) != name || strings.Contains(name, `\`) || seen[name] {
 			return errors.New("release archive contains an unsafe path")
 		}
 		seen[name] = true
 		switch h.Typeflag {
 		case tar.TypeDir:
+			if name != "bin" {
+				return invalid
+			}
 			continue
 		case tar.TypeLink, tar.TypeSymlink:
 			return errors.New("release archive contains a link")
 		case tar.TypeReg:
+		default:
+			return invalid
+		}
+		switch name {
+		case "bin/omcli":
+			if h.Size == 0 || h.Mode&0100 == 0 {
+				return invalid
+			}
+		case "VERSION":
+			if h.Size > int64(len(v)+1) {
+				return invalid
+			}
+		case "LICENSE", "LICENSE-APACHE", "LICENSE-GO", "LICENSE-SIDECARLAUNCHER", "NOTICE", "README.md":
 		default:
 			return invalid
 		}
@@ -234,17 +296,15 @@ func unpack(archive, dir, v string) error {
 		return invalid
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "VERSION"))
-	if err != nil || strings.TrimSpace(string(data)) != v || seen[".release-tag"] {
+	if err != nil || strings.TrimSuffix(string(data), "\n") != v || !seen["bin/omcli"] || !executable(filepath.Join(dir, "bin/omcli")) {
 		return invalid
-	}
-	for _, name := range []string{"omcli", "omcli-lockscreen", "omcli-sidecar"} {
-		if !executable(filepath.Join(dir, "bin", name)) {
-			return invalid
-		}
 	}
 	return nil
 }
 func (a *app) install(v, tag string) int {
+	if v == "" || tagVersion(tag) != v {
+		return a.fail("invalid release identity")
+	}
 	root := a.updateRoot()
 	releases := filepath.Join(root, "releases")
 	for _, path := range []string{root, releases} {
