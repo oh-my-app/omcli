@@ -6,20 +6,73 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: omcli-tests-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
+  # No PR steps run in the job deciding whether a Mac is needed.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Recognize documentation-only changes
+        id: scope
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$(git rev-parse HEAD^1)" == "$BASE" && "$(git rev-parse HEAD^2)" == "$HEAD_SHA" ]] || exit 0
+          changes=$(git diff --no-renames --name-status "$BASE" HEAD) || exit 0
+          while IFS= read -r change; do
+            case "$change" in
+              $'M\tREADME.md'|$'M\tRELEASING.md'|$'M\tAGENTS.md') ;;
+              *) exit 0 ;;
+            esac
+          done <<< "$changes"
+          echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+
   posix-shell:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Build portable CLI and run shell checks
         run: |
           set -eu
           make build-cli
           OMCLI_PORTABLE_ONLY=1 sh tests/test.sh
+          ruby .github/tests/workflows.rb
           git diff --check
 
-  test:
+  macos:
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: make -j3 build && sh tests/test.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: make -j3 build && OMCLI_PLATFORM_ONLY=1 sh tests/test.sh
+
+  test:
+    needs: [scope, posix-shell, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require portable and applicable platform checks
+        env:
+          PORTABLE: ${{ needs.posix-shell.result }}
+          DOCS_ONLY: ${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' }}
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          [[ "$PORTABLE" == success ]]
+          [[ "$MACOS" == success || ( "$DOCS_ONLY" == true && "$MACOS" == skipped ) ]]

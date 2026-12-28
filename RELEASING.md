@@ -26,15 +26,24 @@ gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 
 ## 构建与安装
 
-快速路径只执行 `make build`、确定性归档与 SHA 记录，不执行真实功能或等待测试。
-质量路径在准确候选 SHA 上并行运行 Ubuntu 的 `make build-cli` 与
-`OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`、macOS 的 `make -j3 build && sh tests/test.sh`，
-以及 CodeQL 的 Actions 和 C/C++ 分析。只有全部成功，独立的状态任务才将 `test`
+开发 PR 在 Ubuntu 上执行可移植测试，更新同一 PR 会取消旧的 Tests 运行。只有同仓库 PR
+的合并提交与事件双方 SHA 相符，且只修改根目录 README.md、AGENTS.md 或 RELEASING.md
+时才省去 macOS。其他情况（包括 fork 或无法确认差异）运行 macOS 构建和平台测试。
+独立的 `test` 汇总任务要求 Linux 成功，并检查 Mac 结果或明确的纯文档证据。
+CodeQL 仍在 PR 和主线独立运行。发行不使用开发 PR 的状态或制品作为通过依据。
+
+每个发行候选只分配一个 macOS 构建任务。新包执行一次 `make -j3 build`，两次归档
+比较字节，再校验 manifest、摘要和包内三个可执行文件。重试已有 Beta 时下载原包
+并执行相同校验。`OMCLI_PLATFORM_ONLY=1 sh tests/test.sh` 在 Mac 上检查包内程序、
+原生 helper 和模拟更新，覆盖 BSD 工具和 Sentry。上传后按本次任务返回的制品 ID 取包。
+Beta 等待这部分分发验证，无需等待并行的 Ubuntu 回归测试或 CodeQL。
+
+Ubuntu 从准确候选 SHA 执行 `make build-cli` 与 `OMCLI_PORTABLE_ONLY=1 sh tests/test.sh`，
+CodeQL 分析 Actions 和 C/C++。只有两者及 macOS 打包验证全部成功，独立状态任务才将 `test`
 回写为成功并允许正式提升。仅协调脚本生成的候选版本提交使用 `[skip ci]`，避免机器人
 创建 PR 时重复请求审批。检查候选时以发行 run 和候选 SHA 的 `test` 状态为准。
 若 GitHub 仍产生待审批检查，核对保护规则和实际状态，不绕过检查。
-测试构建与最终发行构建用途不同，
-正式制品只构建一次。`omcli update --beta` 安装最新候选，`omcli update` 使用稳定版本。
+`omcli update --beta` 安装最新候选，`omcli update` 使用稳定版本。
 Homebrew Cellar 保持只读；不得把构建包安装到本机 prefix 作为发行验证。
 
 ## 验收

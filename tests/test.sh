@@ -35,19 +35,17 @@ ncdu_test_home="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/omcli-ncdu-test.XXXXXX")"
 trap 'rm -rf "$ncdu_test_home"' EXIT HUP INT TERM
 HOME="$ncdu_test_home"
 export HOME
+# Keep both GNU and BSD stat/tr behavior covered.
 ( . ./tests/sentry.sh )
 echo "Sentry transport, privacy and routing tests passed"
 
 [ "$(omcli_main --version)" = "omcli $expected_version" ]
+
+test_portable_routes() (
 help_output="$(omcli_main)"
 for command_name in lockscreen ncdu sidecar iphone codex sentry update; do
   printf '%s\n' "$help_output" | grep -F "$command_name" >/dev/null
 done
-
-if [ "${OMCLI_PORTABLE_ONLY:-0}" = 1 ]; then
-  echo "portable tests passed"
-  exit 0
-fi
 
 # Native helpers are packaged beside the executable in both supported layouts:
 # Homebrew uses libexec, while user-level updates use bin.
@@ -359,6 +357,28 @@ if omcli_version_is_valid 2026.10.16; then
   exit 1
 fi
 
+for rejected in 'lockscreen extra' 'lockscreen bogus' 'lockscreen lock direct' 'lockscreen lock --method' 'lockscreen lock --method bogus' 'lockscreen lock --method direct extra' 'lockscreen status extra' 'lockscreen doctor extra' 'lockscreen help extra' 'ncdu unknown' 'sidecar list extra' 'sidecar connect one two' 'sidecar disconnect one two' 'iphone help extra' 'iphone unknown' 'codex recover extra' 'codex unknown' 'update bogus' 'update --check extra' 'update --beta extra'; do
+  set -- $rejected
+  if omcli_main "$@" >/dev/null 2>&1; then
+    echo "accepted unexpected arguments: $rejected" >&2
+    exit 1
+  fi
+done
+if omcli_main unknown >/dev/null 2>&1; then
+  echo "accepted unknown command" >&2
+  exit 1
+fi
+
+)
+
+case "${OMCLI_PORTABLE_ONLY:-0}:${OMCLI_PLATFORM_ONLY:-0}" in
+  1:0) test_portable_routes; echo "portable tests passed"; exit 0 ;;
+  0:1) ;;
+  0:0) test_portable_routes ;;
+  *) echo "invalid test mode" >&2; exit 1 ;;
+esac
+
+# The update fixture exercises Darwin's mv -fh and both packaged Mach-O files.
 update_test_version=2099.01.02.3
 update_fixture="$HOME/update-fixture"
 update_payload="$update_fixture/omcli-$update_test_version"
@@ -402,18 +422,6 @@ printf '%s\n' "$(HOME="$HOME" OMCLI_SOURCE_ONLY=0 bin/omcli update --reset)" | \
   grep -F 'removed user-level omcli updates' >/dev/null
 [ ! -e "$(omcli_update_root)/current" ]
 [ "$(HOME="$HOME" OMCLI_SOURCE_ONLY=0 bin/omcli --version)" = "omcli $expected_version" ]
-
-for rejected in 'lockscreen extra' 'lockscreen bogus' 'lockscreen lock direct' 'lockscreen lock --method' 'lockscreen lock --method bogus' 'lockscreen lock --method direct extra' 'lockscreen status extra' 'lockscreen doctor extra' 'lockscreen help extra' 'ncdu unknown' 'sidecar list extra' 'sidecar connect one two' 'sidecar disconnect one two' 'iphone help extra' 'iphone unknown' 'codex recover extra' 'codex unknown' 'update bogus' 'update --check extra' 'update --beta extra'; do
-  set -- $rejected
-  if omcli_main "$@" >/dev/null 2>&1; then
-    echo "accepted unexpected arguments: $rejected" >&2
-    exit 1
-  fi
-done
-if omcli_main unknown >/dev/null 2>&1; then
-  echo "accepted unknown command" >&2
-  exit 1
-fi
 
 file bin/omcli-lockscreen | grep -F 'Mach-O' >/dev/null
 if otool -L bin/omcli-lockscreen | grep -F '/System/Library/PrivateFrameworks/' >/dev/null; then
