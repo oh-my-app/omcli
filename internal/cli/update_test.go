@@ -95,7 +95,7 @@ func TestPackagedUpdate(t *testing.T) {
 	a.home = filepath.Join(parent, "private", "isolated")
 	t.Setenv("HOME", a.home)
 	// The app owns the launcher. Updates may only switch the product cache.
-	launcher := filepath.Join(parent, "Applications", "miniTools.app", "fixture")
+	launcher := filepath.Join(parent, "Applications", "miniTools.app", "Contents", "Helpers", "omcli")
 	entry := filepath.Join(a.home, ".local", "bin", "omcli")
 	must(t, os.MkdirAll(filepath.Dir(launcher), 0700))
 	must(t, os.WriteFile(launcher, []byte("launcher"), 0700))
