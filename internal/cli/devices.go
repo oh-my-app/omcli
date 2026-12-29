@@ -47,7 +47,7 @@ func (a *app) recoverLocks() int {
 func (a *app) iphone(args []string) int {
 	proxy, err := exec.LookPath("iproxy")
 	if err != nil {
-		return a.fail("iproxy is required; install libusbmuxd")
+		return a.fail("iproxy not found; run brew install libusbmuxd")
 	}
 	ssh, err := exec.LookPath("ssh")
 	if err != nil {

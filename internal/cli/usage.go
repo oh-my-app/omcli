@@ -32,7 +32,7 @@ Use recover only after Codex reports an active writer or thread-lock conflict.`,
 	"update": `Usage: omcli update [--check|--beta|--check-beta|--reset]
 
 Without options, downloads and activates the latest stable release under
-~/.local/share/omcli. The Homebrew installation remains unchanged.
+~/.local/share/omcli. The miniTools launcher and ~/.local/bin/omcli stay unchanged.
 
 Options:
   --check  Report whether a newer stable release is available
@@ -64,7 +64,7 @@ Options:
 
 Connect to the SSH server on a USB-connected iPhone. The command creates a
 temporary localhost:2222 -> iPhone:22 tunnel, runs ssh iphone.jb, and removes
-the tunnel when SSH exits.
+the tunnel when SSH exits. Requires ssh and iproxy (brew install libusbmuxd).
 
 Commands:
   ssh [COMMAND...]       Open an interactive shell or run a remote command

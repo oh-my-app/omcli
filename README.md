@@ -24,28 +24,31 @@ omcli update
 
 ## 安装
 
+通过 miniTools 的[安装脚本](https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh)
+安装或更新启动器。脚本将 miniTools 安装到 `/Applications/miniTools.app`，
+并将 `~/.local/bin/omcli` 链接到应用内的 Swift 启动器。如果该位置已有自己管理的
+文件或链接，请先确认其用途，避免覆盖。
+
 ```sh
-brew install oh-my-brew/tap/omcli
+curl -fsSL https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh | /bin/bash
 ```
 
-Homebrew 安装启动器。首次运行时，启动器联网下载并校验稳定版，保存在
-`~/.local/share/omcli/`。之后直接运行本地版本，启动时无需联网检查更新。
-
-`brew info oh-my-brew/tap/omcli` 显示启动器的独立版本。用 `omcli --version`
-查看当前运行的 omcli 版本，后续用 `omcli update` 更新 omcli。
-
-### 从旧版升级
-
-新版启动器正式发布后，已通过 Homebrew 安装旧版的用户可直接升级。
+在终端中检查命令路径和产品版本。
 
 ```sh
-brew update
-brew upgrade oh-my-brew/tap/omcli
+export PATH="$HOME/.local/bin:$PATH"
+command -v omcli
 omcli --version
 ```
 
-Tap 使用 `version_scheme 1`，让 Homebrew 能识别这次升级。新版启动器会识别旧缓存，
-跳过旧的三文件包并下载单文件稳定版。无需手动清理，Sentry 配置和 ncdu 快照都会保留。
+`command -v omcli` 应显示 `$HOME/.local/bin/omcli` 展开后的路径。若仍命中旧的
+Homebrew 入口或其他同名命令，用 `type -a omcli` 排查。按需将上面的 `export`
+加入 shell 启动文件，确保新终端也优先使用 `~/.local/bin`。
+
+启动器复用 `~/.local/share/omcli/current` 指向的有效版本。没有可用缓存时，
+首次运行需要联网下载并校验稳定版。之后直接运行缓存中的 Go 单文件程序。
+`omcli --version` 显示该程序的版本。后续用 `omcli update` [更新 omcli](#自更新)，
+启动器随 miniTools 更新。迁移时无需清空缓存、Sentry 配置或 ncdu 快照。
 
 ## 命令
 
@@ -133,6 +136,9 @@ omcli sidecar disconnect [DEVICE]
 
 ### iPhone USB SSH
 
+只有 `omcli iphone ssh` 需要 `iproxy` 和 `ssh`。如果 `PATH` 中找不到 `iproxy`，
+可用 `brew install libusbmuxd` 安装。omcli 不会自动安装依赖。
+
 ```sh
 omcli iphone ssh
 omcli iphone ssh uname -a
@@ -181,7 +187,7 @@ make build
 必需检查通过后自动将同一 tar.gz 和 SHA-256 提升为正式 Release，不等待人工批准、不重新打包。
 过期候选不能提升。Release 包含预编译的 arm64 程序，安装时无需本地编译。
 
-发行入口、候选身份、重试和 Homebrew 边界见 [RELEASING.md](RELEASING.md)。
+发行入口、候选身份、重试和启动器分工见 [RELEASING.md](RELEASING.md)。
 文档维护不自动发版；真实系统行为仍由用户体验确认。
 
 ## 自更新
@@ -199,7 +205,8 @@ make build
 普通 `omcli update` 会把同版本 Beta 切回稳定通道。
 
 更新保留当前和前一个版本。从 Beta 切换到同版本稳定版时，该 Beta 也会作为前一个版本保留。
-`omcli update --reset` 清除用户级版本和链接，保留配置及快照。
+`omcli update --reset` 清除用户级版本和 `current` 链接，保留配置及快照。
+更新和重置都不会改写 `~/.local/bin/omcli` 或 miniTools 应用。
 下次通过启动器运行会重新下载稳定版。直接执行独立二进制时可用 `OMCLI_USE_BUNDLED=1`
 禁止该进程委派给用户级版本。
 

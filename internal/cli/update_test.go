@@ -94,6 +94,22 @@ func TestPackagedUpdate(t *testing.T) {
 	parent := a.home
 	a.home = filepath.Join(parent, "private", "isolated")
 	t.Setenv("HOME", a.home)
+	// The app owns the launcher. Updates may only switch the product cache.
+	launcher := filepath.Join(parent, "Applications", "miniTools.app", "fixture")
+	entry := filepath.Join(a.home, ".local", "bin", "omcli")
+	must(t, os.MkdirAll(filepath.Dir(launcher), 0700))
+	must(t, os.WriteFile(launcher, []byte("launcher"), 0700))
+	must(t, os.MkdirAll(filepath.Dir(entry), 0700))
+	must(t, os.Symlink(launcher, entry))
+	checkLauncher := func() {
+		t.Helper()
+		if dest, err := os.Readlink(entry); err != nil || dest != launcher {
+			t.Fatal("launcher link changed", dest, err)
+		}
+		if data, err := os.ReadFile(entry); err != nil || string(data) != "launcher" {
+			t.Fatal("launcher changed", err)
+		}
+	}
 	archive := os.Getenv("OMCLI_TEST_ARCHIVE")
 	v := "261229.10"
 	if archive == "" {
@@ -151,6 +167,7 @@ func TestPackagedUpdate(t *testing.T) {
 	if a.update("--check-beta") != 0 || a.currentTag() != "" || a.update("--beta") != 0 || a.currentTag() != beta {
 		t.Fatalf("beta %s", a.err)
 	}
+	checkLauncher()
 	if a.delegate() == "" {
 		t.Fatal("missing override")
 	}
@@ -216,6 +233,7 @@ func TestPackagedUpdate(t *testing.T) {
 	if link, err := os.Readlink(filepath.Join(a.updateRoot(), "current")); err != nil || link != "releases/"+v {
 		t.Fatal("launcher link", link, err)
 	}
+	checkLauncher()
 	metadata := filepath.Join(releases, v, "VERSION")
 	must(t, os.WriteFile(metadata, []byte("000101.1"), 0600))
 	if a.currentTag() != "" {
@@ -239,6 +257,7 @@ func TestPackagedUpdate(t *testing.T) {
 	if a.update("--reset") != 0 || realDir(releases) || a.currentTag() != "" {
 		t.Fatal("reset")
 	}
+	checkLauncher()
 	if data, err := os.ReadFile(config); err != nil || string(data) != "fixture" {
 		t.Fatal("reset changed configuration")
 	}
