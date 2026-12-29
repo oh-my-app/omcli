@@ -65,11 +65,17 @@ class Contract(unittest.TestCase):
         for request in ("lock direct", "lock --method", "--method bad", "lock --method auto extra"):
             self.command("lockscreen", *request.split(), code=2)
 
-    def test_optional_ncdu_and_update_help(self):
+    def test_optional_tools_and_update_help(self):
         self.env["PATH"] = str(self.tools)
         self.assertEqual(len([line for line in self.command()[0].splitlines() if "update" in line]), 1)
+        update_help = self.command("update", "help")[0]
+        self.assertIn("miniTools", update_help)
+        self.assertIn("~/.local/share/omcli", update_help)
+        self.assertNotIn("Homebrew", update_help)
         for option in ("--check", "--check-beta", "--beta", "--reset"):
-            self.assertIn(option, self.command("update", "help")[0])
+            self.assertIn(option, update_help)
+        self.assertIn("brew install libusbmuxd", self.command("iphone", "help")[0])
+        self.assertIn("brew install libusbmuxd", self.command("iphone", "ssh", code=1)[1])
         for cmd in ([], ["list"], ["prune", "--dry-run"]):
             self.command("ncdu", *cmd)
         for cmd in (["read"], ["dump", "missing"], ["read", "missing"]):

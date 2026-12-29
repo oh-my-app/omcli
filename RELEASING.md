@@ -23,7 +23,7 @@ gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 - 自动测试报告到准确候选 SHA，保留原有严格分支保护。CI 成功后以 squash 合入候选 PR，要求合入 tree 与已测试候选 tree 完全一致；有冲突或并发基线变化时停止，不绕过保护，不把不同源码当作同一候选。
 - 正式版从 GitHub 下载 Beta 原制品，验证 manifest 和 SHA，然后发布相同字节；不重新构建、签名或公证。正式标签指向同 tree 的合入 commit，manifest 保留 source/candidate 身份。
 - 不要求 Git 标签签名，不为此维护额外密钥；正式标签仍不可覆盖，指向受保护合入且 tree 与候选一致的 commit。应用签名、公证及更新签名不受此简化影响。
-- 不再需要发布 subagent、`release-approved` 标签、人工复制候选 SHA 批准或单独 Promote 派发。失败任务可从同一 Actions run 重跑；新源码使用新请求。产品 Release 完成不等待 Tap，不升级设备，不发送飞书通知。
+- 不再需要发布 subagent、`release-approved` 标签、人工复制候选 SHA 批准或单独 Promote 派发。失败任务可从同一 Actions run 重跑；新源码使用新请求。产品 Release 独立完成，不更新 Tap、不升级设备、不发送飞书通知。
 
 ## 构建与安装
 
@@ -37,7 +37,6 @@ manifest、摘要、Mach-O 和 Go 构建信息，使用真实归档及校验文�
 PR 与发行工作流显式设置，覆盖构建、重试、Beta 和正式提升。资产为
 `omcli-<版本>.tar.gz` 和同名 `.tar.gz.sha256`。包根为 `omcli-<版本>/`，
 包含 `VERSION`、许可和文档，`bin/` 仅允许一个非空、可执行的普通文件 `omcli`。
-启动器和自更新共同使用 README 中的用户目录布局，`.release-tag` 在安装时写入。
 Beta 按准确 artifact ID 取包。已有 Beta 走 `reuse`，不再编译产品。
 如需补充验证，可在匹配源码的 Mac 上对同一份 `dist/` 手动运行
 `python3 -I tests/package.py native` 检查签名、版本、离线 Sentry 和原生只读入口。
@@ -49,7 +48,19 @@ Ubuntu 另行执行隔离回归和 CodeQL Actions、Go 扫描，Go 分析目标�
 创建 PR 时重复请求审批。检查候选时以发行 run 和候选 SHA 的 `test` 状态为准。
 若 GitHub 仍产生待审批检查，核对保护规则和实际状态，不绕过检查。
 `omcli update --beta` 安装最新候选，`omcli update` 使用稳定版本。
-Homebrew Cellar 保持只读；不得把构建包安装到本机 prefix 作为发行验证。
+
+### miniTools 启动器与产品更新
+
+用户通过 miniTools 根目录的 [install.sh](https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh)
+安装 `/Applications/miniTools.app` 及 `~/.local/bin/omcli` 链接。Swift 启动器由
+miniTools 随包分发。本仓只发布 Go 单文件产品，不打包启动器，不通过 Homebrew 分发。
+发行验证使用隔离目录，不向应用包、用户命令目录或 Homebrew prefix 安装制品。
+
+启动器和 Go 更新器共用[用户缓存](README.md#自更新)。`~/.local/share/omcli/current`
+是指向 `releases/<完整标签去掉开头的 v>` 的相对链接。安装时写入 `.release-tag`
+保存完整标签，`VERSION` 只含短版本号，`bin/omcli` 是唯一可执行入口。
+启动器应直接执行该文件，避免通过 `PATH` 再次调用自身。切换稳定版、Beta 或重置
+只操作用户缓存，保留应用和命令链接。重置后由启动器再次引导稳定版。
 
 ## 验收
 
