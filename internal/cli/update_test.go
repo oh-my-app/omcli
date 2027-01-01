@@ -88,7 +88,7 @@ func TestUnsafeArchive(t *testing.T) {
 }
 
 // Only network and Darwin execution are simulated. The candidate job supplies
-// the real cross-built archive and its brew-ci checksum to this same updater.
+// the real cross-built archive and its release-ci checksum to this same updater.
 func TestPackagedUpdate(t *testing.T) {
 	a := fixture(t)
 	parent := a.home

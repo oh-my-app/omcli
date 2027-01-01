@@ -25,7 +25,7 @@ omcli update
 ## 安装
 
 在 Apple Silicon、macOS 26 或更高版本上，用有权写入 `/Applications` 的普通账户
-运行 miniTools 的[安装脚本](https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh)，
+运行 miniTools 的[安装脚本](https://raw.githubusercontent.com/oh-my-brew/miniTools/main/install.sh)，
 无需 `sudo`。脚本安装 miniTools，并将 `~/.local/bin/omcli` 链接到应用内的
 Swift 启动器 `/Applications/miniTools.app/Contents/Helpers/omcli`。
 
@@ -34,7 +34,7 @@ Swift 启动器 `/Applications/miniTools.app/Contents/Helpers/omcli`。
 请确认其用途后再手动移开。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh | /bin/bash
+curl -fsSL https://raw.githubusercontent.com/oh-my-brew/miniTools/main/install.sh | /bin/bash
 ```
 
 在终端中检查命令路径和产品版本。

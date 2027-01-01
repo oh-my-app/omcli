@@ -1,5 +1,6 @@
 # Exercise the real workflow steps offline, without publishing.
 require "yaml"
+require "json"
 require "tmpdir"
 require "open3"
 
@@ -18,16 +19,31 @@ end
 
 pr = workflow("tests").fetch("jobs")
 release = workflow("beta").fetch("jobs")
-raise unless pr.keys == ["test"] && pr.dig("test", "env", "OMCLI_PACKAGE_LAYOUT") == "single"
-raise unless workflow("beta").dig("env", "OMCLI_PACKAGE_LAYOUT") == "single"
+raise unless pr.keys == ["test"]
+beta = workflow("beta")
+trigger = beta["on"] || beta[true]
+raise unless trigger.keys.sort == %w[pull_request_target workflow_dispatch]
+raise unless trigger["pull_request_target"] == {"types" => ["labeled"], "branches" => ["main"]}
+raise unless trigger.dig("workflow_dispatch", "inputs", "source_ref", "required")
+prepare = release.fetch("prepare")
+raise unless prepare["if"].include?("github.event.label.name == 'release'") &&
+             prepare["if"].include?("github.event.pull_request.head.repo.full_name == github.repository")
+raise unless prepare["steps"].size == 2 && prepare["steps"].first.dig("with", "repository") == "oh-my-infra/release-ci" &&
+             prepare["steps"].last.dig("env", "PROTECTED_RELEASE_REQUEST") == "1"
+policy = JSON.parse(beta.dig("env", "RELEASE_POLICY"))
+raise unless policy == JSON.parse(pr.dig("test", "env", "RELEASE_POLICY")) &&
+             policy.values_at("repository", "product", "archive", "version_file", "binaries") ==
+               ["oh-my-brew/omcli", "omcli", "binary-tar", "VERSION", ["omcli"]]
+allowed = Regexp.new("\\A(?:#{policy.fetch('allowed_source')})\\z")
+raise unless allowed.match?("internal/cli/main.go") && !allowed.match?("go.mod") && !allowed.match?("tests/package.py")
 raise unless pr["test"]["steps"].any? { |s| s["run"]&.include?("tests/package.py build") && s["run"].include?("tests/package.py reuse") }
 [pr, release].each do |jobs|
   jobs.each do |name, job|
     next if name == "security" && job["uses"] == "./.github/workflows/codeql.yml"
     raise unless job["runs-on"] == "ubuntu-latest"
     job.fetch("steps").each do |step|
-      next unless step.dig("with", "repository") == "oh-my-infra/brew-ci"
-      raise unless step.dig("with", "ref") == "8743395065f167a0befab67e2b98cf3837ee3b74"
+      next unless step.dig("with", "repository") == "oh-my-infra/release-ci"
+      raise unless step.dig("with", "ref") == "0c302857670c9df2b95563ab6b9789d2fa29e799"
     end
   end
 end
