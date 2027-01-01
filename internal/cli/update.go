@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const releasesURL = "https://github.com/oh-my-brew/omcli/releases"
+const releasesURL = "https://github.com/oh-my-app/omcli/releases"
 
 var versionRE = regexp.MustCompile(`^[0-9]{6}\.[1-9][0-9]*$`)
 var betaRE = regexp.MustCompile(`^v([0-9]{6}\.[1-9][0-9]*)-beta\.[1-9][0-9]*$`)
@@ -145,7 +145,7 @@ func (a *app) latest(beta bool) (string, string) {
 			Beta  bool   `json:"prerelease"`
 			Draft bool   `json:"draft"`
 		}
-		data, code := a.capture("/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/oh-my-brew/omcli/releases?per_page=20")
+		data, code := a.capture("/usr/bin/curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/oh-my-app/omcli/releases?per_page=20")
 		if code == 0 && json.Unmarshal([]byte(data), &releases) == nil {
 			for _, r := range releases {
 				if m := betaRE.FindStringSubmatch(r.Tag); m != nil && r.Beta && !r.Draft && validVersion(m[1]) {

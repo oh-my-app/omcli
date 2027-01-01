@@ -28,12 +28,12 @@ raise unless trigger.dig("workflow_dispatch", "inputs", "source_ref", "required"
 prepare = release.fetch("prepare")
 raise unless prepare["if"].include?("github.event.label.name == 'release'") &&
              prepare["if"].include?("github.event.pull_request.head.repo.full_name == github.repository")
-raise unless prepare["steps"].size == 2 && prepare["steps"].first.dig("with", "repository") == "oh-my-infra/release-ci" &&
+raise unless prepare["steps"].size == 2 && prepare["steps"].first.dig("with", "repository") == "oh-my-app/release-ci" &&
              prepare["steps"].last.dig("env", "PROTECTED_RELEASE_REQUEST") == "1"
 policy = JSON.parse(beta.dig("env", "RELEASE_POLICY"))
 raise unless policy == JSON.parse(pr.dig("test", "env", "RELEASE_POLICY")) &&
              policy.values_at("repository", "product", "archive", "version_file", "binaries") ==
-               ["oh-my-brew/omcli", "omcli", "binary-tar", "VERSION", ["omcli"]]
+               ["oh-my-app/omcli", "omcli", "binary-tar", "VERSION", ["omcli"]]
 allowed = Regexp.new("\\A(?:#{policy.fetch('allowed_source')})\\z")
 raise unless allowed.match?("internal/cli/main.go") && !allowed.match?("go.mod") && !allowed.match?("tests/package.py")
 raise unless pr["test"]["steps"].any? { |s| s["run"]&.include?("tests/package.py build") && s["run"].include?("tests/package.py reuse") }
@@ -42,13 +42,16 @@ raise unless pr["test"]["steps"].any? { |s| s["run"]&.include?("tests/package.py
     next if name == "security" && job["uses"] == "./.github/workflows/codeql.yml"
     raise unless job["runs-on"] == "ubuntu-latest"
     job.fetch("steps").each do |step|
-      next unless step.dig("with", "repository") == "oh-my-infra/release-ci"
+      next unless step.dig("with", "repository") == "oh-my-app/release-ci"
       raise unless step.dig("with", "ref") == "0c302857670c9df2b95563ab6b9789d2fa29e799"
     end
   end
 end
 matrix = workflow("codeql").dig("jobs", "analyze", "strategy", "matrix", "include")
 raise unless matrix.map { |entry| entry["language"] }.sort == %w[actions go]
+analysis = workflow("codeql").dig("jobs", "analyze", "steps").last.fetch("with")
+raise unless analysis["ref"] == "${{ inputs.source_ref && format('refs/heads/release/auto-{0}', github.run_id) || '' }}" &&
+             analysis["sha"] == "${{ inputs.source_ref || '' }}"
 raise unless matrix.all? { |entry| entry["os"] == "ubuntu-latest" }
 raise unless release.dig("security", "with", "source_ref") == "${{ needs.prepare.outputs.candidate }}"
 raise unless release.fetch("prepare").fetch("steps").last.dig("env", "VERSION_SCHEME") == "compact"

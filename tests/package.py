@@ -84,8 +84,8 @@ def main(mode):
     if "RELEASE_POLICY" not in os.environ:
         if os.environ.get("GITHUB_ACTIONS") or "RELEASE_JSON" in os.environ:
             raise ValueError("missing trusted workflow policy")
-        os.environ.setdefault("GITHUB_REPOSITORY", "oh-my-brew/omcli")
-        os.environ["RELEASE_POLICY"] = json.dumps(dict(repository="oh-my-brew/omcli", product="omcli",
+        os.environ.setdefault("GITHUB_REPOSITORY", "oh-my-app/omcli")
+        os.environ["RELEASE_POLICY"] = json.dumps(dict(repository="oh-my-app/omcli", product="omcli",
                                                       archive="binary-tar", version_file="VERSION", binaries=["omcli"]))
     if json.loads(os.environ["RELEASE_POLICY"])["binaries"] != ["omcli"]:
         raise ValueError("expected only bin/omcli")
