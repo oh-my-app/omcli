@@ -17,10 +17,16 @@ def run_step(script, env = {})
   end
 end
 
-pr = workflow("tests").fetch("jobs")
+ci = workflow("tests")
+raise unless ci["name"] == "CI" && (ci["on"] || ci[true]) == {"pull_request" => nil, "push" => {"branches" => ["main"]}}
+raise unless ci.dig("concurrency", "group").include?("github.event.pull_request.number || github.run_id")
+raise unless ci.dig("concurrency", "cancel-in-progress") == "${{ github.event_name == 'pull_request' }}"
+pr = ci.fetch("jobs")
 release = workflow("beta").fetch("jobs")
 raise unless pr.keys == ["test"]
 beta = workflow("beta")
+raise unless beta["name"] == "Publish Beta and Stable Release"
+raise unless release.dig("promote", "permissions") == {"contents" => "write", "pull-requests" => "write", "statuses" => "write"}
 trigger = beta["on"] || beta[true]
 raise unless trigger.keys.sort == %w[pull_request_target workflow_dispatch]
 raise unless trigger["pull_request_target"] == {"types" => ["labeled"], "branches" => ["main"]}
@@ -43,7 +49,7 @@ raise unless pr["test"]["steps"].any? { |s| s["run"]&.include?("tests/package.py
     raise unless job["runs-on"] == "ubuntu-latest"
     job.fetch("steps").each do |step|
       next unless step.dig("with", "repository") == "oh-my-app/release-ci"
-      raise unless step.dig("with", "ref") == "0c302857670c9df2b95563ab6b9789d2fa29e799"
+      raise unless step.dig("with", "ref") == "a8ff019d899f331c130fa1fde4ecb16e7e62f575"
     end
   end
 end
@@ -76,8 +82,10 @@ end
 raise unless release.fetch("promote").fetch("needs").sort == %w[beta prepare security security-status test]
 {"beta" => "staging", "promote" => "production"}.each do |job, environment|
   commands = release[job]["steps"].filter_map { |step| step["run"] }
-  raise unless commands.last(2) == ["python3 .release-automation/scripts/fast_release.py #{job}",
-                                    "python3 .release-automation/scripts/sentry_release.py #{environment}"]
+  expected = ["python3 .release-automation/scripts/fast_release.py #{job}",
+              "python3 .release-automation/scripts/sentry_release.py #{environment}"]
+  expected << "python3 .release-automation/scripts/verify_release.py --test-context test --apply" if job == "promote"
+  raise unless commands.last(expected.length) == expected
 end
 steps = release.fetch("package").fetch("steps")
 raise unless steps.count { |step| step["run"]&.include?("tests/package.py") && step.dig("env","MODE").include?("reused == 'true' && 'reuse'") } == 1
