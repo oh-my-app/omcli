@@ -15,7 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      OMCLI_PACKAGE_LAYOUT: single
+      RELEASE_POLICY: >-
+        {"repository":"oh-my-brew/omcli","product":"omcli","version_file":"VERSION","archive":"binary-tar","binaries":["omcli"],"allowed_source":"(?:cmd|internal)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]go|(?:docs/)?[A-Za-z0-9_-]+[.]md"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,8 +26,8 @@ jobs:
           go-version-file: go.mod
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/brew-ci
-          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
+          repository: oh-my-infra/release-ci
+          ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false
       - name: Run isolated contracts and verify the cross-built archive

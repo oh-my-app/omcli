@@ -3,27 +3,29 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Exact source commit at a repository branch head
+        description: Exact source SHA at a repository branch head
         required: true
         type: string
-  workflow_run:
-    workflows: [Release request]
-    types: [completed]
+  pull_request_target:
+    branches: [main]
+    types: [labeled]
 permissions:
   contents: read
 env:
-  OMCLI_PACKAGE_LAYOUT: single
+  RELEASE_POLICY: >-
+    {"repository":"oh-my-brew/omcli","product":"omcli","version_file":"VERSION","archive":"binary-tar","binaries":["omcli"],"allowed_source":"(?:cmd|internal)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]go|(?:docs/)?[A-Za-z0-9_-]+[.]md"}
 jobs:
   prepare:
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.repository == 'oh-my-brew/omcli' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.display_title == 'Request candidate' &&
-        github.event.workflow_run.path == '.github/workflows/release-request.yml' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        !startsWith(github.event.workflow_run.head_branch, 'release/auto-')))
+       (github.event_name == 'pull_request_target' &&
+        github.event.action == 'labeled' && github.event.label.name == 'release' &&
+        github.event.pull_request.base.ref == github.event.repository.default_branch &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        !github.event.pull_request.draft &&
+        !startsWith(github.event.pull_request.head.ref, 'release/auto-')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,8 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/brew-ci
-          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
+          repository: oh-my-infra/release-ci
+          ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false
       - name: Reserve latest candidate and isolated version PR
@@ -48,6 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: omcli
           VERSION_SCHEME: compact
+          PROTECTED_RELEASE_REQUEST: '1'
           CANDIDATE_SKIP_PR_CI: '1'
         run: python3 .release-automation/scripts/fast_release.py prepare
 
@@ -117,8 +120,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/brew-ci
-          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
+          repository: oh-my-infra/release-ci
+          ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false
       - name: Reject superseded candidates before build or signing
@@ -173,8 +176,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/brew-ci
-          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
+          repository: oh-my-infra/release-ci
+          ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false
       - name: Prepare isolated Beta artifact directory
@@ -224,8 +227,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/brew-ci
-          ref: 8743395065f167a0befab67e2b98cf3837ee3b74
+          repository: oh-my-infra/release-ci
+          ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false
       - name: Protected merge and same-artifact automatic promotion

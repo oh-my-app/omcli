@@ -2,12 +2,11 @@
 
 ## 自动发行（2026-10-25 用户决定）
 
-同仓库、目标为 `main` 的开发 PR 添加 `release` 标签后，在转为 ready 或后续源码更新时
-也会自动请求候选。`release-request.yml` 只传递请求，不检出代码、不读取凭据。
-默认分支的 `beta.yml` 通过 `workflow_run` 接收成功信号。受信协调脚本根据 GitHub
-事件和实时 PR 核对发起人写权限、来源仓库、分支、准确 SHA、标签和非草稿状态。
-不读取信号工作流的制品。重复请求当前源码不会再分配版本，撤销标签或更改 head
-会阻止旧候选继续发布。普通 PR 的 Tests 和 CodeQL 保持独立。
+只有 writer 对同仓、面向 `main` 的非草稿开发 PR 明确添加 `release` 标签时才授权当次 head。
+后续推送或草稿转就绪不会继承授权，需要移除并重新添加标签。`beta.yml` 只监听 `pull_request_target` 的 `labeled` 事件和手动精确 SHA。
+准备阶段仅运行固定的共享脚本，复核主线、发起人、分支、唯一开放 PR、标签和准确提交。
+撤标、撤权或变更 head 会使旧候选失效。仅 `cmd/`、`internal/` 下常规 Go 源文件和根目录、`docs/` 的 Markdown 可直接请求。
+依赖、脚本、工作流和其他受保护输入需先合入主线，再按主线 SHA 派发。两个入口每次只用一个。
 
 也可以由仓库 writer 从 `main` 对本仓库分支的准确 head 手动派发。
 
@@ -15,7 +14,7 @@
 gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 ```
 
-- 默认分支 workflow 固定 brew-ci `8743395065f167a0befab67e2b98cf3837ee3b74`，设置 `VERSION_SCHEME=compact`。协调脚本创建独立 `release/auto-<run-id>` 分支与候选 PR，不回写开发分支或本地工作树。`yyMMdd.x` 的日期取上海时间，序号从 1 开始，在本仓跨日递增，不补零。`release-state` 的 `.compact-reservation.json` 保存预留记录，中断后重试原 run，已预留的序号不可重新分配。
+- 默认分支 workflow 固定 release-ci `0c302857670c9df2b95563ab6b9789d2fa29e799`，设置 `VERSION_SCHEME=compact`。协调脚本创建独立 `release/auto-<run-id>` 分支与候选 PR，不回写开发分支或本地工作树。`yyMMdd.x` 的日期取上海时间，序号从 1 开始，在本仓跨日递增，不补零。`release-state` 的 `.compact-reservation.json` 保存预留记录，中断后重试原 run，已预留的序号不可重新分配。
 - `VERSION`、`omcli --version`、压缩包及 Sentry release 使用同一短版本。Beta 标签为 `v<版本>-beta.<run-id>`，正式标签为 `v<版本>`。历史标签不变。
 - 包构建与单元/回归测试、CodeQL 快速语言扫描并行。Beta 只等包和必要分发验证，不等质量测试；Beta 可在安装体验前因 CI 已通过而自动提升。
 - Beta、manifest、SHA 不可覆盖。重试已存在的 Beta 时下载原制品，不重新构建。失败保留候选与 CI 证据；修复后创建新版本，旧版本不覆盖。
@@ -31,9 +30,9 @@ gh workflow run beta.yml --ref main --field source_ref=<40位准确源码SHA>
 主线 CodeQL 和发行候选也只用 Linux。发行重新检出准确候选，不采用开发 PR 的状态或制品。
 
 Ubuntu 使用 Go 1.27.5 和 `CGO_ENABLED=0` 构建一次 Darwin arm64 单文件。
-`python3 -I tests/package.py build` 用固定的 brew-ci 打包两次并比对字节，校验
+`python3 -I tests/package.py build` 用固定的 release-ci 打包两次并比对字节，校验
 manifest、摘要、Mach-O 和 Go 构建信息，使用真实归档及校验文件运行隔离更新回归。
-本地将 `BREW_CI` 指向固定提交的检出目录。测包脚本默认 `OMCLI_PACKAGE_LAYOUT=single`，
+本地将 `RELEASE_CI` 指向固定提交的检出目录。`RELEASE_POLICY` 限定 `bin/omcli` 单文件，
 PR 与发行工作流显式设置，覆盖构建、重试、Beta 和正式提升。资产为
 `omcli-<版本>.tar.gz` 和同名 `.tar.gz.sha256`。包根为 `omcli-<版本>/`，
 包含 `VERSION`、许可和文档，`bin/` 仅允许一个非空、可执行的普通文件 `omcli`。
@@ -51,7 +50,7 @@ Ubuntu 另行执行隔离回归和 CodeQL Actions、Go 扫描，Go 分析目标�
 
 ### miniTools 启动器与产品更新
 
-用户通过 miniTools 根目录的 [install.sh](https://raw.githubusercontent.com/oh-my-brew/miniTools/master/install.sh)
+用户通过 miniTools 根目录的 [install.sh](https://raw.githubusercontent.com/oh-my-brew/miniTools/main/install.sh)
 安装 `/Applications/miniTools.app` 及 `~/.local/bin/omcli` 链接。Swift 启动器由
 miniTools 随包分发。本仓只发布 Go 单文件产品，不打包启动器，不通过 Homebrew 分发。
 发行验证使用隔离目录，不向应用包、用户命令目录或 Homebrew prefix 安装制品。
@@ -73,7 +72,7 @@ miniTools 随包分发。本仓只发布 Go 单文件产品，不打包启动器
 ## Sentry 发布核对
 
 `beta.yml` 在两个发布任务各自的 `product-publication` 锁内调用固定版本的
-`brew-ci/scripts/sentry_release.py`。只向此步骤注入 `SENTRY_AUTH_TOKEN`，缺少时跳过。
+`release-ci/scripts/sentry_release.py`。只向此步骤注入 `SENTRY_AUTH_TOKEN`，缺少时跳过。
 `staging` 校验 Beta tag 与候选 SHA，`production` 校验正式 tag、候选 PR 的合入 SHA、
 `release-state` 和已测 tree。核对 `omcli@<版本>` 的 `ref`、`lastCommit` 和仓库名，
 不要用 workflow 启动时的 `main` 代替正式提交。重跑时按 release 和环境复用 deploy。

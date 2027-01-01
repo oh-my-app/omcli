@@ -1,4 +1,4 @@
-"""Check the single-binary archive with the pinned brew-ci verifier."""
+"""Check the single-binary archive with the pinned release-ci verifier."""
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = Path(os.environ.get("BREW_CI", ROOT / ".release-automation")).resolve() / "scripts"
+TOOLS = Path(os.environ.get("RELEASE_CI", ROOT / ".release-automation")).resolve() / "scripts"
 sys.path.insert(0, str(TOOLS))
 from fast_release import manifest, verify_payload
 
@@ -81,8 +81,14 @@ def native(directory, version):
 
 def main(mode):
     os.chdir(ROOT)
-    if os.environ.setdefault("OMCLI_PACKAGE_LAYOUT", "single") != "single":
-        raise ValueError("expected OMCLI_PACKAGE_LAYOUT=single")
+    if "RELEASE_POLICY" not in os.environ:
+        if os.environ.get("GITHUB_ACTIONS") or "RELEASE_JSON" in os.environ:
+            raise ValueError("missing trusted workflow policy")
+        os.environ.setdefault("GITHUB_REPOSITORY", "oh-my-brew/omcli")
+        os.environ["RELEASE_POLICY"] = json.dumps(dict(repository="oh-my-brew/omcli", product="omcli",
+                                                      archive="binary-tar", version_file="VERSION", binaries=["omcli"]))
+    if json.loads(os.environ["RELEASE_POLICY"])["binaries"] != ["omcli"]:
+        raise ValueError("expected only bin/omcli")
     meta = metadata()
     dist = ROOT / "dist"
     with tempfile.TemporaryDirectory() as tmp:
