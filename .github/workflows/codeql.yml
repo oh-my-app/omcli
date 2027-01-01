@@ -54,8 +54,25 @@ jobs:
       - name: Trace Go packages including Darwin-only sources without packaging
         if: matrix.language == 'go'
         run: CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly ./...
-      - uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2
+      - id: scan
+        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2
         with:
           category: source-${{ matrix.language }}
           ref: ${{ inputs.source_ref && format('refs/heads/release/auto-{0}', github.run_id) || '' }}
           sha: ${{ inputs.source_ref || '' }}
+      - name: Reject high and critical CodeQL findings
+        uses: oh-my-app/release-ci/actions/codeql-gate@146c54c8bb55b2917b0e887577dc3d048cdf0245
+        with:
+          results: ${{ steps.scan.outputs.sarif-output }}
+
+  required:
+    name: CodeQL security
+    needs: analyze
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all PR languages to pass
+        env:
+          RESULT: ${{ needs.analyze.result }}
+        run: test "$RESULT" = success
