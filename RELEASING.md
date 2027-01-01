@@ -50,7 +50,7 @@ Ubuntu 另行执行隔离回归和 CodeQL Actions、Go 扫描，Go 分析目标�
 
 ### miniTools 启动器与产品更新
 
-用户通过 miniTools 根目录的 [install.sh](https://raw.githubusercontent.com/oh-my-brew/miniTools/main/install.sh)
+用户通过 miniTools 根目录的 [install.sh](https://raw.githubusercontent.com/oh-my-app/miniTools/main/install.sh)
 安装 `/Applications/miniTools.app` 及 `~/.local/bin/omcli` 链接。Swift 启动器由
 miniTools 随包分发。本仓只发布 Go 单文件产品，不打包启动器，不通过 Homebrew 分发。
 发行验证使用隔离目录，不向应用包、用户命令目录或 Homebrew prefix 安装制品。

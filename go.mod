@@ -1,4 +1,4 @@
-module github.com/oh-my-brew/omcli
+module github.com/oh-my-app/omcli
 
 go 1.27.5
 

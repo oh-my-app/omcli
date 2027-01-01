@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/oh-my-brew/omcli/internal/cli"
+	"github.com/oh-my-app/omcli/internal/cli"
 )
 
 var version string

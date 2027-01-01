@@ -4,8 +4,8 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/oh-my-brew/omcli/internal/lockscreen"
-	"github.com/oh-my-brew/omcli/internal/sidecar"
+	"github.com/oh-my-app/omcli/internal/lockscreen"
+	"github.com/oh-my-app/omcli/internal/sidecar"
 )
 
 // Bind only a native child to the startup thread, before main can migrate.

@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 20
     env:
       RELEASE_POLICY: >-
-        {"repository":"oh-my-brew/omcli","product":"omcli","version_file":"VERSION","archive":"binary-tar","binaries":["omcli"],"allowed_source":"(?:cmd|internal)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]go|(?:docs/)?[A-Za-z0-9_-]+[.]md"}
+        {"repository":"oh-my-app/omcli","product":"omcli","version_file":"VERSION","archive":"binary-tar","binaries":["omcli"],"allowed_source":"(?:cmd|internal)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]go|(?:docs/)?[A-Za-z0-9_-]+[.]md"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,7 +26,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: oh-my-infra/release-ci
+          repository: oh-my-app/release-ci
           ref: 0c302857670c9df2b95563ab6b9789d2fa29e799
           path: .release-automation
           persist-credentials: false

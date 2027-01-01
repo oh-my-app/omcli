@@ -57,3 +57,5 @@ jobs:
       - uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2
         with:
           category: source-${{ matrix.language }}
+          ref: ${{ inputs.source_ref && format('refs/heads/release/auto-{0}', github.run_id) || '' }}
+          sha: ${{ inputs.source_ref || '' }}

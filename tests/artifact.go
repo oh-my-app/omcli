@@ -42,7 +42,7 @@ func inspect(file string) error {
 	for _, v := range info.Settings {
 		settings[v.Key] = v.Value
 	}
-	if info.Path != "github.com/oh-my-brew/omcli/cmd/omcli" || settings["GOOS"] != "darwin" || settings["GOARCH"] != "arm64" || settings["CGO_ENABLED"] != "0" {
+	if info.Path != "github.com/oh-my-app/omcli/cmd/omcli" || settings["GOOS"] != "darwin" || settings["GOARCH"] != "arm64" || settings["CGO_ENABLED"] != "0" {
 		return fmt.Errorf("unexpected Go build identity")
 	}
 	return nil
