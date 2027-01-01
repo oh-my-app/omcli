@@ -49,7 +49,13 @@ raise unless pr["test"]["steps"].any? { |s| s["run"]&.include?("tests/package.py
 end
 matrix = workflow("codeql").dig("jobs", "analyze", "strategy", "matrix", "include")
 raise unless matrix.map { |entry| entry["language"] }.sort == %w[actions go]
-analysis = workflow("codeql").dig("jobs", "analyze", "steps").last.fetch("with")
+steps = workflow("codeql").dig("jobs", "analyze", "steps")
+raise unless steps.last["uses"].match?(%r{\Aoh-my-app/release-ci/actions/codeql-gate@[a-f0-9]{40}\z})
+raise unless steps.last.dig("with", "results") == "${{ steps.scan.outputs.sarif-output }}"
+raise unless workflow("codeql").dig("jobs", "required", "needs") == "analyze"
+raise unless release.dig("security-status", "needs") == %w[prepare security]
+raise unless release.dig("security-status", "permissions") == {"statuses" => "write"}
+analysis = steps.fetch(-2).fetch("with")
 raise unless analysis["ref"] == "${{ inputs.source_ref && format('refs/heads/release/auto-{0}', github.run_id) || '' }}" &&
              analysis["sha"] == "${{ inputs.source_ref || '' }}"
 raise unless matrix.all? { |entry| entry["os"] == "ubuntu-latest" }
@@ -67,7 +73,7 @@ raise unless release["test"]["permissions"] == {"statuses" => "write"} && releas
   raise unless ok == (passed == "true") && output.include?("statuses/fixture") &&
                output.include?("state=#{ok ? 'success' : 'failure'}") && output.include?("context=test")
 end
-raise unless release.fetch("promote").fetch("needs").sort == %w[beta prepare security test]
+raise unless release.fetch("promote").fetch("needs").sort == %w[beta prepare security security-status test]
 {"beta" => "staging", "promote" => "production"}.each do |job, environment|
   commands = release[job]["steps"].filter_map { |step| step["run"] }
   raise unless commands.last(2) == ["python3 .release-automation/scripts/fast_release.py #{job}",

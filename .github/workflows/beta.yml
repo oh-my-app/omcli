@@ -102,6 +102,29 @@ jobs:
     with:
       source_ref: ${{ needs.prepare.outputs.candidate }}
 
+  security-status:
+    needs: [prepare, security]
+    if: ${{ !cancelled() && needs.prepare.outputs.candidate != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Report the security result on the exact candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          OUTCOME: ${{ needs.security.result }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          state=failure
+          if [[ "$OUTCOME" == success ]]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$CANDIDATE" \
+            -f "state=$state" -f 'context=CodeQL security' \
+            -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq .state | grep -Fx "$state"
+          test "$state" = success
+
   package:
     needs: prepare
     if: needs.prepare.outputs.candidate != ''
@@ -206,7 +229,7 @@ jobs:
         run: python3 .release-automation/scripts/sentry_release.py staging
 
   promote:
-    needs: [prepare, test, security, beta]
+    needs: [prepare, test, security, security-status, beta]
     runs-on: ubuntu-latest
     permissions:
       contents: write
